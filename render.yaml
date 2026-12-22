@@ -1,0 +1,6 @@
+services:
+  - type: web
+    name: canada-grid-live
+    runtime: docker
+    plan: free
+    healthCheckPath: /

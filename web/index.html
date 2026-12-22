@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Canada Grid Live</title>
+<link rel="stylesheet" href="vendor/maplibre-gl.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="map"></div>
+
+<aside id="panel">
+  <header>
+    <h1>Canada Grid Live</h1>
+    <button id="collapse" aria-expanded="true" aria-controls="body">Hide</button>
+  </header>
+  <div id="body">
+    <form id="search">
+      <label for="q">Find a house or town</label>
+      <div class="row"><input id="q" type="search" placeholder="Street address, city" minlength="3" required><button>Find</button></div>
+      <ul id="results"></ul>
+    </form>
+
+    <button id="trace" class="wide" aria-pressed="false">Trace a house to its substation</button>
+    <p id="tracehint" hidden>Click a house on the map.</p>
+
+    <section id="detail" hidden></section>
+
+    <section id="summary">
+      <p><strong id="total">–</strong> customers without power</p>
+      <p id="count" class="quiet">Loading outages…</p>
+    </section>
+
+    <section>
+      <h2>Utilities</h2>
+      <ul id="feeds"></ul>
+      <p class="quiet">Not connected yet: Ontario, Alberta, New Brunswick, PEI, Newfoundland and Labrador and the territories. See <a href="https://www.poweroutage.com/ca" target="_blank" rel="noopener">poweroutage.com</a> for those.</p>
+    </section>
+
+    <section>
+      <h2>Largest outages</h2>
+      <ol id="list"></ol>
+    </section>
+  </div>
+</aside>
+
+<div id="views" role="group" aria-label="Map view">
+  <button data-base="satellite" aria-pressed="true">Satellite</button>
+  <button data-base="dark" aria-pressed="false">Dark</button>
+  <button id="tilt" aria-pressed="false">Tilt</button>
+  <button id="home">Canada</button>
+</div>
+
+<div id="legend">
+  <span><i style="background:#f4fbff;height:4px"></i>315 kV+</span>
+  <span><i style="background:#9fe0ff;height:3px"></i>100–314 kV</span>
+  <span><i style="background:#45b4e8;height:2px"></i>Under 100 kV or untagged</span>
+  <span><i style="background:#ff4a32;height:5px"></i>Line inside an outage</span>
+  <span><i style="background:#ffb03a;height:3px"></i>Transmission passing through</span>
+</div>
+<div id="toast" role="status" hidden></div>
+
+<script src="vendor/maplibre-gl.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>

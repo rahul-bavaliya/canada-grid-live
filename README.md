@@ -1,0 +1,50 @@
+# Canada Grid Live
+
+A 3D map of Canada's power grid with live outages. FastAPI backend, MapLibre GL front end, no API keys.
+
+## Run it
+
+    python -m venv .venv
+    source .venv/bin/activate        # Windows: .venv\Scripts\activate
+    pip install -r requirements.txt
+    uvicorn backend.main:app --reload
+
+Open http://localhost:8000. Tests: `python -m pytest tests` and `node --test tests/suspects.test.mjs`.
+Docker: `docker build -t gridlive . && docker run -p 8000:8000 gridlive`.
+
+## Deploy on Render
+
+New > Web Service, pick this repo, keep Docker, choose Free. Every push to `main` redeploys.
+
+The server checks each utility about once a minute while someone has the page open. Utilities
+publish on their own schedule, often every 5 to 15 minutes.
+
+## Where the data comes from
+
+| Layer | Source | Notes |
+|---|---|---|
+| Lines, towers, substations | OpenStreetMap via OpenInfraMap tiles | Best-effort service; host your own tiles before launch |
+| BC Hydro | JSON behind its outage map | Outage polygons |
+| SaskPower | JSON behind its outage page | Region name only |
+| Manitoba Hydro | Public ArcGIS layer | Outage polygons |
+| Hydro-Québec | Official open data | Markers |
+| Nova Scotia Power | github.com/danp/nspoweroutages | 10-minute mirror, polygons and markers |
+| House trace | Overpass API | Estimate over mapped lines |
+| Address search | Nominatim | Low volume only |
+| Imagery, buildings, terrain | Esri, OpenFreeMap, AWS terrain tiles | Check Esri's terms before commercial use |
+
+## What the app can and cannot claim
+
+- Utilities publish the affected area, not the failed line. Red lines are mapped lines inside an outage.
+- The link from a house to its feeder is not public. The trace is an estimate.
+- Not for safety decisions. Treat every downed line as live and call 911.
+
+## Add a utility
+
+In `backend/feeds.py`, write a `parse_x` function returning `outage(...)` features and a `fetch_x`, then add it to `FEEDS`.
+
+## Before going public
+
+1. Check that `USER_AGENT` in `backend/main.py` still points to a page where people can reach you.
+2. Ask each utility for permission; only Hydro-Québec's feed is published as open data.
+3. Host your own line tiles and Overpass data from an OpenStreetMap extract of Canada.
