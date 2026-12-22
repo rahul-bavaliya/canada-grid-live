@@ -5,16 +5,11 @@ import heapq
 import math
 from collections import defaultdict
 
-RADIUS_M = 15000
-MAX_DROP_M = 1500        # farthest a house may sit from the line we attach it to
+MAX_DROP_M = 250         # farthest a house may sit from the line we attach it to
 TRANSMISSION_V = 60000   # houses never connect directly to lines at or above this
-SUBSTATION_REACH_M = 100
-
-
-def overpass_query(lat, lon, r=RADIUS_M):
-    around = f"(around:{r},{lat:.6f},{lon:.6f})"
-    return (f'[out:json][timeout:40];(way["power"~"^(line|minor_line|cable|minor_cable)$"]{around};'
-            f'nwr["power"="substation"]{around};);out geom;')
+SUBSTATION_REACH_M = 120
+# Substations that do not normally feed houses directly.
+NOT_LOCAL = {"transmission", "generation", "traction", "converter", "industrial", "transition", "compensation"}
 
 
 def volts(tags):
@@ -58,7 +53,7 @@ def trace(lat, lon, elements):
                 t = 0 if d == 0 else max(0, min(1, -(q[0] * (p[0] - q[0]) + q[1] * (p[1] - q[1])) / d ** 2))
                 foot = (q[0] + t * (p[0] - q[0]), q[1] + t * (p[1] - q[1]))
                 gap = math.hypot(*foot)
-                if best is None or gap < best[0]:
+                if w["tags"].get("power") != "join" and (best is None or gap < best[0]):
                     best = (gap, foot, m, n, w)
 
     def box_gap(p, b):
@@ -71,7 +66,8 @@ def trace(lat, lon, elements):
                 "coordinates": ll(((b[0] + b[2]) / 2, (b[1] + b[3]) / 2))}
 
     house = [lon, lat]
-    nearest = min(subs, key=lambda s: box_gap((0, 0), s[0]), default=None)
+    feeders = [s for s in subs if s[1].get("tags", {}).get("substation") not in NOT_LOCAL]
+    nearest = min(feeders or subs, key=lambda s: box_gap((0, 0), s[0]), default=None)
 
     if best and best[0] <= MAX_DROP_M:
         gap, foot, a, b, way = best
@@ -94,8 +90,7 @@ def trace(lat, lon, elements):
                     heapq.heappush(heap, (d + w, m))
         t = way.get("tags", {})
         res = {"drop": [house, ll(foot)], "drop_m": round(gap),
-               "line": {"name": t.get("name"), "operator": t.get("operator"), "voltage": t.get("voltage"),
-                        "osm": f"https://www.openstreetmap.org/way/{way['id']}"}}
+               "line": {"name": t.get("name"), "operator": t.get("operator"), "voltage": t.get("voltage")}}
         if goal:
             n, sub, d = goal
             path = [n]

@@ -6,11 +6,12 @@ from fastapi import FastAPI, HTTPException, Query, Response
 from fastapi.staticfiles import StaticFiles
 
 from .feeds import Store
-from .trace import overpass_query, trace
+from .tiles import fetch_elements
+from .trace import trace
 
 # OSM services require a way to identify and reach the app owner.
 USER_AGENT = "canada-grid-live/0.1 (+https://github.com/rahul-bavaliya/canada-grid-live)"
-OVERPASS = "https://overpass-api.de/api/interpreter"
+STREETS = "https://routing.openstreetmap.de/routed-foot/route/v1/foot/{},{};{},{}"
 NOMINATIM = "https://nominatim.openstreetmap.org/search"
 
 store = Store()
@@ -48,12 +49,29 @@ async def trace_house(response: Response, lat: float = Query(ge=41, le=84), lon:
     if key in cache:
         return cache[key]
     try:
-        r = await app.state.http.post(OVERPASS, data={"data": overpass_query(lat, lon)}, timeout=50)
+        result = trace(lat, lon, await fetch_elements(app.state.http, lat, lon))
+    except (httpx.HTTPError, ValueError, IndexError):
+        raise HTTPException(502, "The power line map is not responding. Try again in a minute.")
+    if result["quality"] != "traced" and result["substation"]:
+        await add_street_route(result, lat, lon)
+        if not result["route"]:
+            response.headers["Cache-Control"] = "no-store"    # router was down: retry next time
+            return result
+    return remember(key, result)
+
+
+async def add_street_route(result, lat, lon):
+    """No mapped line reaches a substation, so sketch a likely path. Local lines
+    usually run along streets and lanes, but this is a guess, not cable data."""
+    try:
+        r = await app.state.http.get(STREETS.format(lon, lat, *result["substation"]["coordinates"]),
+                                     params={"overview": "full", "geometries": "geojson"})
         r.raise_for_status()
-        elements = r.json()["elements"]
-    except (httpx.HTTPError, ValueError, KeyError):
-        raise HTTPException(502, "The OpenStreetMap line service is busy. Try again in a minute.")
-    return remember(key, trace(lat, lon, elements))
+        way = r.json()["routes"][0]
+    except (httpx.HTTPError, ValueError, KeyError, IndexError):
+        return
+    result.update(quality="street", drop=None, drop_m=None, line=None, route_m=round(way["distance"]),
+                  route=[[lon, lat], *way["geometry"]["coordinates"], result["substation"]["coordinates"]])
 
 
 @app.get("/api/search")

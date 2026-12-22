@@ -33,7 +33,7 @@ publish on their own schedule, often every 5 to 15 minutes.
 | Manitoba Hydro | Public ArcGIS layer | Outage polygons |
 | Hydro-Québec | Official open data | Markers |
 | Nova Scotia Power | github.com/danp/nspoweroutages | 10-minute mirror, polygons and markers |
-| House trace | Overpass API | Estimate over mapped lines |
+| House trace | OpenInfraMap tiles, then OSM street routing | Follows mapped lines; otherwise a street-based estimate |
 | Address search | Nominatim | Low volume only |
 | Imagery, buildings, terrain | Esri, OpenFreeMap, AWS terrain tiles | Check Esri's terms before commercial use |
 
@@ -51,4 +51,4 @@ In `backend/feeds.py`, write a `parse_x` function returning `outage(...)` featur
 
 1. Check that `USER_AGENT` in `backend/main.py` still points to a page where people can reach you.
 2. Ask each utility for permission; only Hydro-Québec's feed is published as open data.
-3. Host your own line tiles and Overpass data from an OpenStreetMap extract of Canada.
+3. Host your own line tiles from an OpenStreetMap extract of Canada.

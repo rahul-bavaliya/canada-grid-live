@@ -55,6 +55,7 @@ def parse_bchydro(rows):
         place = ", ".join(x for x in (r.get("area"), r.get("municipality")) if x)
         out.append(outage("bchydro", r["id"], geom, prec, customers=r.get("numCustomersOut"),
                           cause=r.get("cause"), status=r.get("crewStatusDescription"), area=place,
+                          planned=(r.get("cause") or "").startswith("Planned"),
                           start=ms_iso(r.get("dateOff")),
                           etr=ms_iso(r.get("crewEtr")) if r.get("showEtr") else None))
     return out

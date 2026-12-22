@@ -61,6 +61,9 @@ const map = new maplibregl.Map({
         paint: { 'line-color': ['match', ['get', 'grade'], 'likely', '#ff4a32', '#ffb03a'], 'line-width': ['match', ['get', 'grade'], 'likely', 5, 3] } },
       { id: 'trace-route', type: 'line', source: 'trace', filter: ['==', ['get', 'kind'], 'route'], layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: { 'line-color': '#d2f25a', 'line-width': 5 } },
+      { id: 'trace-guess-case', type: 'line', source: 'trace', filter: ['==', ['get', 'kind'], 'guess'], paint: { 'line-color': '#0f1c22', 'line-width': 8, 'line-opacity': 0.75 } },
+      { id: 'trace-guess', type: 'line', source: 'trace', filter: ['==', ['get', 'kind'], 'guess'],
+        paint: { 'line-color': '#d2f25a', 'line-width': 4, 'line-dasharray': [2, 1.2] } },
       { id: 'trace-drop', type: 'line', source: 'trace', filter: ['==', ['get', 'kind'], 'drop'],
         paint: { 'line-color': '#d2f25a', 'line-width': 3, 'line-dasharray': [1.5, 1.2] } },
       { id: 'buildings', type: 'fill-extrusion', source: 'base', 'source-layer': 'building', minzoom: 14,
@@ -203,8 +206,8 @@ function setTracing(on) { tracing = on; $('trace').setAttribute('aria-pressed', 
 $('trace').onclick = () => { setTracing(!tracing); if (tracing && map.getZoom() < 13) toast('Zoom in or search an address, then click the house.'); };
 
 async function traceHouse(lng, lat) {
-  selected = null; setTracing(false);
-  showDetail(el('h2', { textContent: 'House trace' }), el('p', { textContent: 'Finding the nearest lines. This can take up to a minute.' }));
+  selected = null; setTracing(false); map.jumpTo({ center: [lng, lat], zoom: Math.max(map.getZoom(), 15) });
+  showDetail(el('h2', { textContent: 'House trace' }), el('p', { textContent: 'Finding the nearest lines. This takes a few seconds.' }));
   let t;
   try { t = await api(`/api/trace?lat=${lat.toFixed(6)}&lon=${lng.toFixed(6)}`); }
   catch (e) { showDetail(el('h2', { textContent: 'House trace' }), el('p', { textContent: e.message })); return; }
@@ -212,17 +215,18 @@ async function traceHouse(lng, lat) {
   const dot = coordinates => ({ type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates } });
   const parts = [dot([lng, lat])];
   if (t.drop) parts.push(g('drop', t.drop));
-  if (t.route) parts.push(g('route', t.route));
+  if (t.route) parts.push(g(t.quality === 'street' ? 'guess' : 'route', t.route));
   if (t.substation) parts.push(dot(t.substation.coordinates));
   map.getSource('trace').setData(fc(parts));
-  const text = { traced: 'Estimated from mapped lines. The utility’s real switching may differ.',
+  const text = { street: 'Estimate only. No local line to this house is in the public map data, so the dashed path follows the streets to the nearest mapped substation. The real cables may run elsewhere or come from another substation.',
+    traced: 'Estimated from mapped lines. The utility’s real switching may differ.',
     line_only: 'The nearest line is mapped, but not all the way to a substation. The nearest substation is shown.',
     unmapped: 'No local line is mapped near this house. The nearest substation is shown.' }[t.quality];
   const km = m => m == null ? null : m < 1000 ? `${m} m` : `${(m / 1000).toFixed(1)} km`;
   const kvText = v => v ? v.split(';').map(x => `${x / 1000} kV`).join(' / ') : null;
   showDetail(el('h2', { textContent: 'House trace' }), el('p', { className: 'quiet', textContent: text }),
     facts([['House to line', km(t.drop_m)], ['Local line', t.line && ([t.line.name, kvText(t.line.voltage)].filter(Boolean).join(', ') || 'Unnamed')],
-      ['Route length', km(t.route_m)], ['Substation', t.substation ? t.substation.name || 'Unnamed' : 'None mapped within 15 km'],
+      ['Route length', km(t.route_m)], ['Substation', t.substation ? t.substation.name || 'Unnamed' : 'None mapped nearby'],
       ['Substation voltage', t.substation && kvText(t.substation.voltage)]]));
   if (parts.length > 1) { const box = new maplibregl.LngLatBounds(); for (const f of parts) for (const c of f.geometry.type === 'Point' ? [f.geometry.coordinates] : f.geometry.coordinates) box.extend(c);
     const wide = innerWidth > 760; map.fitBounds(box, { padding: wide ? { top: 80, bottom: 80, left: 400, right: 80 } : { top: 70, bottom: innerHeight * 0.55, left: 30, right: 30 }, pitch: 45, maxZoom: 16, duration: calm ? 0 : 1600 }); }
@@ -246,7 +250,7 @@ $('search').onsubmit = async e => {
   e.preventDefault(); $('results').replaceChildren(el('li', { className: 'quiet', textContent: 'Searching…' }));
   try {
     const rows = await api(`/api/search?q=${encodeURIComponent($('q').value)}`);
-    $('results').replaceChildren(...(rows.length ? rows.map(r => el('li', {}, el('button', { type: 'button', textContent: r.name, onclick: () => { $('results').replaceChildren(); fly([r.lon, r.lat], 16.5, 60); setTracing(true); } })))
+    $('results').replaceChildren(...(rows.length ? rows.map(r => el('li', {}, el('button', { type: 'button', textContent: r.name, onclick: () => { $('results').replaceChildren(); traceHouse(r.lon, r.lat); } })))
       : [el('li', { className: 'quiet', textContent: 'No match in Canada. Try adding the city.' })]));
   } catch (err) { $('results').replaceChildren(el('li', { className: 'quiet', textContent: err.message })); }
 };
