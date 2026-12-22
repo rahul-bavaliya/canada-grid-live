@@ -41,7 +41,7 @@ publish on their own schedule, often every 5 to 15 minutes.
 
 - Utilities publish the affected area, not the failed line. Red lines are mapped lines inside an outage.
 - The link from a house to its feeder is not public. The trace is an estimate.
-- Dashed yellow-green lines are sketched from streets and buildings (`web/estimate.js`), only where no real local line is mapped.
+- Dashed yellow-green lines are sketched from back lanes, streets and buildings (`web/estimate.js`), only where no real local line is mapped.
 - Not for safety decisions. Treat every downed line as live and call 911.
 
 ## Add a utility

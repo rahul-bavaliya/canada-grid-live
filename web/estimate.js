@@ -1,13 +1,18 @@
 // Sketch the neighbourhood grid where no real local lines are mapped: one line
-// along each built-up street, a drop to every building, a tie to substations.
+// along each back lane (or the street where there is no lane), a drop to every
+// building, a tie to substations.
 // This is a guess from street and building shapes, never utility data.
 const STREETS = new Set(['minor', 'tertiary', 'secondary', 'primary']);
-const SERVED_M = 60;        // a street gets a line if a building is this close
+const SERVED_M = 60;        // farthest a building may be from its line
+const LANE_M = 45;          // a back lane this close wins over the street in front
 const MAPPED_M = 35;        // skip streets that already have a real mapped line
 const TIE_M = 300;          // substation to street
 const MIN_BUILDING_M2 = 45; // ignore sheds and garages
 const MAX_BUILDINGS = 6000;
 const CELL = 100;
+
+// Driveways and parking aisles are also 'service' roads, but not lanes.
+const isLane = q => q.class === 'service' && (!q.service || q.service === 'alley');
 
 const linesOf = g => g.type === 'LineString' ? [g.coordinates] : g.type === 'MultiLineString' ? g.coordinates : [];
 const ringsOf = g => g.type === 'Polygon' ? [g.coordinates[0]] : g.type === 'MultiPolygon' ? g.coordinates.map(p => p[0]) : [];
@@ -87,12 +92,12 @@ export function estimateLocal({ streets, buildings, lines, substations, bounds, 
   const index = new Segments(), parts = [], seen = new Set();
   for (const f of streets) {
     const q = f.properties;
-    if (!STREETS.has(q.class) || q.ramp || q.brunnel === 'tunnel') continue;
+    if (!(STREETS.has(q.class) || isLane(q)) || q.ramp || q.brunnel === 'tunnel') continue;
     for (const c of linesOf(f.geometry)) {
       const key = `${c[0]}|${c.at(-1)}|${c.length}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      const p = c.map(m), part = { runs: [], used: false };
+      const p = c.map(m), part = { runs: [], used: false, lane: isLane(q) };
       let run = null;
       for (let i = 1; i < p.length; i++) {
         const a = p[i - 1], b = p[i], mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
@@ -120,8 +125,9 @@ export function estimateLocal({ streets, buildings, lines, substations, bounds, 
     if (done.has(key)) continue;
     done.add(key); count++;
     const st = index.near(at, SERVED_M), known = real.near(at, SERVED_M)[0];
-    for (const h of st) h.s.part.used = true;
-    const best = known && (!st[0] || known.d <= st[0].d) ? known : st[0];
+    // A real mapped line wins, then a back lane, then the nearest street.
+    const best = known || st.find(h => h.s.part.lane && h.d <= LANE_M) || st[0];
+    if (best && !known) best.s.part.used = true;
     if (drops && best) push('drop', [ll(at), ll(best.at)]);
   }
   for (const f of substations) {

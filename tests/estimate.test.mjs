@@ -38,3 +38,12 @@ test('only the part of a line inside the outage is marked', () => {
   assert.equal(r.length, 1);
   assert.ok(Math.abs(r[0][0][0] - 0.001) < 1e-4 && Math.abs(r[0].at(-1)[0] - 0.002) < 1e-4);
 });
+test('a back lane wins over a closer street; driveways do not', () => {
+  const lane = p => L([[-104.6, 50.4456], [-104.58, 50.4456]], { class: 'service', ...p });
+  const near = [house(-104.59, 50.44525)];                       // 28 m from the street, 39 m from the lane
+  const y = r => r.find(f => f.properties.kind === 'drop').geometry.coordinates[1][1];
+  const back = estimateLocal({ ...base, streets: [street, lane({ service: 'alley' })], buildings: near });
+  assert.ok(Math.abs(y(back) - 50.4456) < 1e-9);
+  assert.equal(back.filter(f => f.properties.kind === 'local').length, 1);   // nothing drawn on the street
+  assert.ok(Math.abs(y(estimateLocal({ ...base, streets: [street, lane({ service: 'driveway' })], buildings: near })) - 50.445) < 1e-9);
+});

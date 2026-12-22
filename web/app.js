@@ -292,7 +292,7 @@ async function traceHouse(lng, lat) {
   if (t.route) parts.push(g(t.quality === 'street' ? 'guess' : 'route', t.route));
   if (t.substation) parts.push(dot(t.substation.coordinates));
   map.getSource('trace').setData(fc(parts));
-  const text = { street: 'Estimate only. No local line to this house is in the public map data, so the dashed path follows the streets to the nearest mapped substation. The real cables may run elsewhere or come from another substation.',
+  const text = { street: 'Estimate only. No local line to this house is in the public map data, so the dashed path follows streets and lanes to the nearest mapped substation. The real cables may run elsewhere or come from another substation.',
     traced: 'Estimated from mapped lines. The utility’s real switching may differ.',
     line_only: 'The nearest line is mapped, but not all the way to a substation. The nearest substation is shown.',
     unmapped: 'No local line is mapped near this house. The nearest substation is shown.' }[t.quality];
@@ -314,7 +314,8 @@ map.on('click', e => {
   if (hit) { const o = outages.find(x => x.properties.id === hit.properties.id); if (o) return pick(o, map.getZoom() < LINE_ZOOM); }
   const line = map.queryRenderedFeatures(near, { layers: ['line', 'substation-dot', 'substation'] })[0];
   if (!line && map.queryRenderedFeatures(near, { layers: ['local', 'local-drop'] }).length) { selected = null;
-    showDetail(el('h2', { textContent: 'Estimated local line' }), el('p', { className: 'quiet', textContent: 'No real local line is mapped here. This one is sketched along the street from public street and building shapes. The real wires may run elsewhere.' })); }
+    showDetail(el('h2', { textContent: 'Estimated local line' }), el('p', { className: 'quiet', textContent: 'No real local line is mapped here. This one is a guess: along the back lane if there is one, otherwise along the street. The real wires may run elsewhere. Never use it for digging or safety.' }),
+    el('p', {}, el('a', { href: `https://www.openstreetmap.org/edit#map=19/${e.lngLat.lat.toFixed(5)}/${e.lngLat.lng.toFixed(5)}`, target: '_blank', rel: 'noopener', textContent: 'Know the real line? Add it on OpenStreetMap' }))); }
   if (line) { const p = line.properties, sub = line.layer.id !== 'line'; selected = null;
     showDetail(el('h2', { textContent: sub ? p.name || 'Unnamed substation' : lineName(p) }), facts([['Type', sub ? 'Substation' : (p.type || 'line').replace('_', ' ')], ['Operator', p.operator], ['Voltage', p.voltage && `${p.voltage} kV`], ['Circuits', p.circuits && String(p.circuits)]])); }
 });
