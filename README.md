@@ -12,6 +12,10 @@ A 3D map of Canada's power grid with live outages. FastAPI backend, MapLibre GL 
 Open http://localhost:8000. Tests: `python -m pytest tests` and `node --test tests/suspects.test.mjs`.
 Docker: `docker build -t gridlive . && docker run -p 8000:8000 gridlive`.
 
+## Deploy on Vercel
+
+New Project, import this repo, Deploy. `pyproject.toml` tells Vercel where the app is.
+
 ## Deploy on Render
 
 New > Web Service, pick this repo, keep Docker, choose Free. Every push to `main` redeploys.

@@ -2,7 +2,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 import httpx
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Response
 from fastapi.staticfiles import StaticFiles
 
 from .feeds import Store
@@ -35,12 +35,15 @@ def remember(key, value):
 
 
 @app.get("/api/outages")
-async def outages():
+async def outages(response: Response):
+    # Let the host's CDN share one answer between visitors for 30 s.
+    response.headers["Cache-Control"] = "public, max-age=0, s-maxage=30"
     return await store.snapshot(app.state.http)
 
 
 @app.get("/api/trace")
-async def trace_house(lat: float = Query(ge=41, le=84), lon: float = Query(ge=-142, le=-52)):
+async def trace_house(response: Response, lat: float = Query(ge=41, le=84), lon: float = Query(ge=-142, le=-52)):
+    response.headers["Cache-Control"] = "public, max-age=0, s-maxage=86400"
     key = ("trace", round(lat, 5), round(lon, 5))
     if key in cache:
         return cache[key]
