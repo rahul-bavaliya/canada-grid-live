@@ -24,6 +24,7 @@ export function findNew(state, features, feeds, now = Date.now()) {
   for (const o of features) {
     const p = o.properties, ks = keys(o), known = ks.some(k => state.seen.has(k));
     ks.forEach(k => state.seen.add(k));
+    if (p.status === 'Group of nearby outages') continue;   // groups move as outages join and leave
     if (known || !state.feeds.has(p.feed) || !working.has(p.feed)) continue;
     if (p.start && now - Date.parse(p.start) > OLD_MS) continue;
     found.push(o);

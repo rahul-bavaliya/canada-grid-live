@@ -176,14 +176,14 @@ async function loadOutages() {
   map.getSource('marks').setData(fc(outages.filter(o => o.geometry).map(o => ({ type: 'Feature', geometry: { type: 'Point', coordinates: anchor(o.geometry) }, properties: { ...o.properties, since: o.properties.start ? `Off since ${when(o.properties.start)}` : '' } }))));
 
   const up = data.feeds.filter(f => f.ok).length;
-  $('total').textContent = num(outages.reduce((s, o) => s + (o.properties.customers || 0), 0));
-  $('count').textContent = `${num(outages.length)} outages from ${up} of ${data.feeds.length} connected utilities.`;
+  $('total').textContent = num(outages.reduce((s, o) => s + (feeds[o.properties.feed].stale ? 0 : o.properties.customers || 0), 0));
+  $('count').textContent = `${num(outages.length)} outages from ${up} of ${data.feeds.length} connected utilities.` + data.feeds.filter(f => f.stale).map(f => ` ${f.name} data stopped updating ${when(f.as_of)}, so its customers are not counted.`).join('');
   const hurt = outages.filter(o => o.properties.damage);
   $('damage').hidden = !hurt.length;
   $('damagelist').replaceChildren(...hurt.map(row));
   $('feeds').replaceChildren(...[...data.feeds].sort((a, b) => a.name.localeCompare(b.name)).map(f => el('li', {}, el('span', { textContent: f.name }),
-    el('span', { className: f.ok ? 'quiet' : 'bad', textContent: f.ok ? `${f.count} outage${f.count === 1 ? '' : 's'}` : f.count ? `${f.count}, not updating` : 'No connection' }))));
-  const top = [...outages].sort((a, b) => (b.properties.customers || 0) - (a.properties.customers || 0)).slice(0, 25);
+    el('span', { className: f.ok && !f.stale ? 'quiet' : 'bad', textContent: f.ok ? `${f.count} outage${f.count === 1 ? '' : 's'}${f.stale ? ', old data' : ''}${f.upcoming ? `, ${f.upcoming} planned later` : ''}` : f.count ? `${f.count}, not updating` : 'No connection' }))));
+  const top = outages.filter(o => !feeds[o.properties.feed].stale).sort((a, b) => (b.properties.customers || 0) - (a.properties.customers || 0)).slice(0, 25);
   $('list').replaceChildren(...top.map(row));
   if (selected) { selected = outages.find(o => o.properties.id === selected.properties.id) || null; if (!selected) { $('detail').hidden = true; toast('That outage is no longer listed.'); } }
   localKey = '';
@@ -283,7 +283,9 @@ function renderOutage(sus) {
     facts([['Utility', f.name], ['Cause', p.cause], ['Status', p.status], ['Off since', when(p.start) || 'Not published'],
       ['Off for', p.start && Date.parse(p.start) < Date.now() && span(Date.now() - Date.parse(p.start))],
       [p.etr && Date.parse(p.etr) < Date.now() ? 'Was expected back' : 'Expected back', when(p.etr) || 'Not published'],
-      ['Data checked', when((f.updated || checked) * 1000)]]),
+      ['Utility data from', when(p.as_of)], ['Data checked', when((f.updated || checked) * 1000)]]),
+    ...(f.stale ? [el('p', { className: 'warn', textContent: 'This data is old. Power may already be back.' })] : []),
+    ...(p.time_note ? [el('p', { className: 'quiet', textContent: p.time_note })] : []),
     el('h2', { textContent: 'Possible broken lines' }), el('p', { className: 'quiet', textContent: note }), el('ul', {}, ...items));
 }
 

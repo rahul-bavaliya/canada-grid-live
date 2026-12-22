@@ -28,7 +28,8 @@ DAMAGE = re.compile(r"\bwires?\b|\bconductor|\bdowned\b|\bline (is )?(down|damag
 def outage(feed, oid, geometry, precision, **p):
     base = dict(id=f"{feed}-{oid}", feed=feed, precision=precision, customers=None,
                 customers_text=None, cause=None, status=None, area=None,
-                start=None, etr=None, planned=False)
+                start=None, etr=None, planned=False,
+                as_of=None, time_note=None)
     base.update(p)
     base["damage"] = bool(DAMAGE.search(base["cause"] or ""))
     return {"type": "Feature", "geometry": geometry, "properties": base}
@@ -259,6 +260,23 @@ FEEDS = [
 ]
 
 
+STALE_S = 6 * 3600       # a utility's data this old is shown but not counted as current
+
+
+def upcoming(f, now):
+    """Planned work that has not started yet is not an outage."""
+    start = f["properties"]["start"]
+    return bool(start) and datetime.fromisoformat(start).timestamp() > now + 600
+
+
+def feed_row(f, now):
+    as_of = max((x["properties"]["as_of"] for x in f.features if x["properties"]["as_of"]), default=None)
+    later = sum(upcoming(x, now) for x in f.features)
+    return dict(id=f.id, name=f.name, province=f.province, ok=f.ok, error=f.error, updated=f.updated or None,
+                count=len(f.features) - later, upcoming=later, as_of=as_of,
+                stale=bool(as_of) and now - datetime.fromisoformat(as_of).timestamp() > STALE_S)
+
+
 class Store:
     def __init__(self, feeds=FEEDS):
         self.feeds, self.checked, self.lock = feeds, 0.0, asyncio.Lock()
@@ -280,10 +298,10 @@ class Store:
             if time.time() - self.checked > REFRESH_S:
                 await asyncio.gather(*(self._one(client, f) for f in self.feeds))
                 self.checked = time.time()
+        now = time.time()
         return {
             "type": "FeatureCollection",
             "checked": self.checked,
-            "features": [x for f in self.feeds for x in f.features],
-            "feeds": [dict(id=f.id, name=f.name, province=f.province, ok=f.ok, error=f.error,
-                           updated=f.updated or None, count=len(f.features)) for f in self.feeds],
+            "features": [x for f in self.feeds for x in f.features if not upcoming(x, now)],
+            "feeds": [feed_row(f, now) for f in self.feeds],
         }

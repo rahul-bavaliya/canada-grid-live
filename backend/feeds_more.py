@@ -45,11 +45,12 @@ async def layer(c, url):
 
 # ------------------------------------------------------------------- Alberta
 def parse_enmax(rows):
-    return [outage("enmax", o.get("id") or f"{o['longitude']},{o['latitude']}", point(o["longitude"], o["latitude"]), "point",
-                   customers=o.get("customersAffected"), cause=o.get("outageCause"), status=o.get("status"),
+    return [outage("enmax", o.get("incidentID") or f"{o['longitude']},{o['latitude']}", point(o["longitude"], o["latitude"]), "point",
+                   customers=o.get("customersAffected"), cause=o.get("outageCause"), status=(o.get("status") or "").strip() or None,
+                   area=o.get("areasAffected"),
                    start=when(o.get("outageStart"), "America/Edmonton"), etr=when(o.get("estimatedRestoration"), "America/Edmonton"),
-                   planned=str(o.get("outageType", "")).lower() == "planned")
-            for o in rows if o.get("longitude") and o.get("latitude")]
+                   planned=bool(o.get("isPlanned")) or str(o.get("outageType", "")).lower() == "planned")
+            for o in rows if o.get("longitude") and o.get("latitude") and o.get("state") != "closed"]
 
 
 async def fetch_enmax(c):
@@ -266,20 +267,23 @@ async def fetch_odin(c):
 
 
 async def fetch_california(c):
-    rows = await layer(c, "https://services.arcgis.com/BLN4oKB0N1YSgvY8/arcgis/rest/services/Power_Outages_(View)/FeatureServer/0")
+    url = "https://services.arcgis.com/BLN4oKB0N1YSgvY8/arcgis/rest/services/Power_Outages_(View)/FeatureServer/0"
+    rows, info = await asyncio.gather(layer(c, url), get_json(c, url + "?f=json"))
+    as_of = ms_iso((info.get("editingInfo") or {}).get("dataLastEditDate"))     # the state's copy sometimes stalls
     return [outage("california", p.get("IncidentId") or f.get("id"), f["geometry"], "point", customers=p.get("ImpactedCustomers"),
                    cause=p.get("Cause"), utility=p.get("UtilityCompany"), area=f"{p['County']} County" if p.get("County") else None,
                    start=ms_iso(p.get("StartDate")), etr=ms_iso(p.get("EstimatedRestoreDate")),
-                   planned=str(p.get("OutageType", "")).lower() == "planned")
+                   planned=str(p.get("OutageType", "")).lower() == "planned", as_of=as_of)
             for f in rows for p in [f["properties"]] if str(p.get("OutageStatus", "Active")).lower() == "active"]
 
 
 async def fetch_duke(c):
     rows = await layer(c, "https://services3.arcgis.com/oX5r75R7mapdoI2F/ArcGIS/rest/services/Duke_Energy_Distribution_Outages_Public/FeatureServer/0")
-    t = lambda v: ms_iso(v) if isinstance(v, (int, float)) else when(v, "America/New_York")
     return [outage("duke", f"{f['geometry']['coordinates'][0]},{f['geometry']['coordinates'][1]}", f["geometry"], "point",
                    customers=whole(p.get("AFFECTED_CUSTOMERS")), cause=p.get("CAUSE"), status=p.get("CREW_STATUS"),
-                   start=t(p.get("START_TIME")), etr=t(p.get("ETR"))) for f in rows for p in [f["properties"]]]
+                   start=when(p.get("START_TIME")), etr=when(p.get("ETR")), as_of=ms_iso(p.get("last_edited_date")),
+                   # Eastern time would put the newest reports in the future, so the text is read as UTC.
+                   time_note="Duke does not state a time zone. Times are read as UTC and may be off by a few hours.") for f in rows for p in [f["properties"]]]
 
 
 MORE_FEEDS = [

@@ -24,6 +24,11 @@ test('a utility that was down does not flood alerts when it returns', () => {
   const s = makeState(); findNew(s, [], down, now);
   assert.deepEqual(findNew(s, [o('1'), o('2', -99)], ok, now), []);
 });
+test('moving groups are not new outages', () => {
+  const s = makeState(); findNew(s, [], ok, now);
+  const g = o('g', -80, null); g.properties.status = 'Group of nearby outages';
+  assert.deepEqual(findNew(s, [g], ok, now), []);
+});
 test('watched area and durations', () => {
   assert.ok(inBox(o('1'), [-105, 50, -104, 51])); assert.ok(!inBox(o('1'), [-80, 40, -79, 44])); assert.ok(inBox(o('1'), null));
   assert.ok(!inBox({ geometry: null, properties: {} }, [-105, 50, -104, 51]));

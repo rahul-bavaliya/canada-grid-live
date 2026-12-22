@@ -46,3 +46,22 @@ def test_kubra_items_and_tiles():
 def test_feed_ids_unique():
     ids = [f.id for f in FEEDS + m.MORE_FEEDS]
     assert len(ids) == len(set(ids)) == 20
+
+
+def test_enmax_drops_restored_and_reads_ids():
+    row = {"longitude": -114.0, "latitude": 51.0, "customersAffected": 10, "outageStart": "2026-12-22T10:13:21"}
+    got = m.parse_enmax([row | {"incidentID": "a", "areasAffected": "Rundle", "status": " ", "isPlanned": True, "state": "open"},
+                            row | {"incidentID": "b", "status": "Power Restored", "state": "closed"}])
+    assert [x["properties"]["id"] for x in got] == ["enmax-a"]
+    assert got[0]["properties"]["planned"] and got[0]["properties"]["area"] == "Rundle" and got[0]["properties"]["status"] is None
+
+
+def test_planned_later_and_stale_feeds():
+    from backend.feeds import Feed, feed_row, outage, upcoming
+    now = 1797960000
+    iso = lambda s: datetime.fromtimestamp(now + s, timezone.utc).isoformat()
+    f = Feed("x", "X", "Y", None, features=[outage("x", 1, None, "point", start=iso(86400), as_of=iso(-80000)),
+                                          outage("x", 2, None, "point", start=iso(-60))])
+    assert [upcoming(x, now) for x in f.features] == [True, False]
+    row = feed_row(f, now)
+    assert (row["count"], row["upcoming"], row["stale"]) == (1, 1, True)
