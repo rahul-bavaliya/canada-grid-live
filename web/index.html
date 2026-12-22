@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Canada Grid Live</title>
+<title>Grid Live: Canada and US</title>
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
 <link rel="stylesheet" href="style.css">
 </head>
@@ -12,7 +12,7 @@
 
 <aside id="panel">
   <header>
-    <h1>Canada Grid Live</h1>
+    <h1>Grid Live</h1>
     <button id="collapse" aria-expanded="true" aria-controls="body">Hide</button>
   </header>
   <div id="body">
@@ -40,14 +40,14 @@
     </section>
 
     <section>
-      <h2>Utilities</h2>
-      <ul id="feeds"></ul>
-      <p class="quiet">Not connected yet: Ontario, Alberta, New Brunswick, PEI, Newfoundland and Labrador and the territories. See <a href="https://www.poweroutage.com/ca" target="_blank" rel="noopener">poweroutage.com</a> for those.</p>
+      <h2>Largest outages</h2>
+      <ol id="list"></ol>
     </section>
 
     <section>
-      <h2>Largest outages</h2>
-      <ol id="list"></ol>
+      <h2>Utilities</h2>
+      <ul id="feeds"></ul>
+      <p class="quiet">Covers all ten provinces and most large US utilities. Smaller city utilities, ATCO and the territories have no usable feed yet.</p>
     </section>
   </div>
 </aside>
@@ -57,7 +57,7 @@
   <button data-base="dark" aria-pressed="false">Dark</button>
   <button id="local" aria-pressed="false">Estimates</button>
   <button id="tilt" aria-pressed="false">Tilt</button>
-  <button id="home">Canada</button>
+  <button id="home">Home</button>
 </div>
 
 <div id="legend">
@@ -65,6 +65,7 @@
   <span><i style="background:#9fe0ff;height:3px"></i>100–314 kV</span>
   <span><i style="background:#45b4e8;height:2px"></i>Under 100 kV or untagged</span>
   <span><i style="background:#8ce0c0;height:2px"></i>Low-voltage wires to buildings</span>
+  <span><i style="background:#45b4e838;border:1px solid #9fe0ff;height:10px"></i>Feeder corridor (Ontario)</span>
   <span><i style="background:repeating-linear-gradient(90deg,#d2f25a 0 7px,transparent 7px 11px);height:4px"></i>Estimated line (off by default)</span>
   <span><i style="background:#ff4a32;height:5px"></i>Line in an outage, may be broken</span>
   <span><i style="background:#ff4a3252;border:2px solid #ff8a78;height:12px"></i>Area without power</span>

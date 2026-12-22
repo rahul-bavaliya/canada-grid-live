@@ -5,8 +5,9 @@ import httpx
 from fastapi import FastAPI, HTTPException, Query, Response
 from fastapi.staticfiles import StaticFiles
 
-from .feeds import Store
-from .official import DETAIL_Z, OVERVIEW_Z, fetch_tile, house_connection
+from .feeds import FEEDS, Store
+from .feeds_more import MORE_FEEDS
+from .official import DETAIL_Z, OVERVIEW_Z, SOURCES, check_sources, fetch_tile, house_connection
 from .tiles import fetch_elements
 from .trace import trace
 
@@ -15,7 +16,7 @@ USER_AGENT = "canada-grid-live/0.1 (+https://github.com/rahul-bavaliya/canada-gr
 STREETS = "https://routing.openstreetmap.de/routed-foot/route/v1/foot/{},{};{},{}"
 NOMINATIM = "https://nominatim.openstreetmap.org/search"
 
-store = Store()
+store = Store(FEEDS + MORE_FEEDS)
 cache: dict = {}
 
 
@@ -43,6 +44,23 @@ async def outages(response: Response):
     return await store.snapshot(app.state.http)
 
 
+@app.get("/api/status")
+async def status():
+    return (await store.snapshot(app.state.http))["feeds"]
+
+
+@app.get("/api/coverage")
+async def coverage(response: Response):
+    response.headers["Cache-Control"] = "public, max-age=600, s-maxage=3600"
+    return sorted({s.box for s in SOURCES})
+
+
+@app.get("/api/sources")
+async def sources(response: Response):
+    response.headers["Cache-Control"] = "public, max-age=0, s-maxage=600"
+    return await check_sources(app.state.http)
+
+
 @app.get("/api/lines/{z}/{x}/{y}")
 async def official_lines(response: Response, z: int, x: int, y: int):
     if z not in (OVERVIEW_Z, DETAIL_Z) or not (0 <= x < 2 ** z and 0 <= y < 2 ** z):
@@ -60,7 +78,7 @@ async def official_lines(response: Response, z: int, x: int, y: int):
 
 
 @app.get("/api/trace")
-async def trace_house(response: Response, lat: float = Query(ge=41, le=84), lon: float = Query(ge=-142, le=-52)):
+async def trace_house(response: Response, lat: float = Query(ge=18, le=84), lon: float = Query(ge=-180, le=-52)):
     response.headers["Cache-Control"] = "public, max-age=0, s-maxage=86400"
     key = ("trace", round(lat, 5), round(lon, 5))
     if key in cache:
@@ -103,7 +121,7 @@ async def search(q: str = Query(min_length=3, max_length=200)):
     if key in cache:
         return cache[key]
     try:
-        r = await app.state.http.get(NOMINATIM, params={"q": q, "format": "jsonv2", "countrycodes": "ca", "limit": 5})
+        r = await app.state.http.get(NOMINATIM, params={"q": q, "format": "jsonv2", "countrycodes": "ca,us", "limit": 5})
         r.raise_for_status()
         rows = r.json()
     except (httpx.HTTPError, ValueError):

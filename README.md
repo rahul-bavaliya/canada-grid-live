@@ -1,6 +1,6 @@
-# Canada Grid Live
+# Grid Live: Canada and the US
 
-A 3D map of Canada's power grid with live outages. FastAPI backend, MapLibre GL front end, no API keys.
+A 3D map of the Canadian and US power grid with live outages. Demo project: many sources are public but state no reuse licence. FastAPI backend, MapLibre GL front end, no API keys.
 
 ## Run it
 
@@ -35,9 +35,15 @@ publish on their own schedule, often every 5 to 15 minutes.
 | Manitoba Hydro | Public ArcGIS layer | Outage polygons |
 | Hydro-Québec | Official open data | Markers |
 | Nova Scotia Power | github.com/danp/nspoweroutages | 10-minute mirror, polygons and markers |
+| Local lines, Ontario | Ontario Energy Board capacity map | Bands around feeders, not exact wires |
+| Local lines, US | Utility hosting-capacity maps | See `_US` in `backend/official.py`; `/api/sources` tests each one |
+| Outages, other provinces | Each utility's outage map | See `backend/feeds_more.py` |
+| Outages, US | California OES, Duke Energy, ORNL ODIN | ODIN is totals per county |
 | House trace | OpenInfraMap tiles, then OSM street routing | Follows mapped lines; otherwise a street-based estimate |
 | Address search | Nominatim | Low volume only |
 | Imagery, buildings, terrain | Esri, OpenFreeMap, AWS terrain tiles | Check Esri's terms before commercial use |
+
+Nova Scotia Power's line map is deliberately not used: its terms forbid copying without written consent.
 
 ## What the app can and cannot claim
 

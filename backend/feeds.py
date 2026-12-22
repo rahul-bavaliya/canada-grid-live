@@ -243,6 +243,8 @@ class Feed:
     province: str
     fetch: Callable[[httpx.AsyncClient], Awaitable[list]]
     features: list = field(default_factory=list)
+    every: int = 0           # extra seconds between checks for slow or heavy feeds
+    tried: float = 0
     ok: bool = False
     updated: float = 0
     error: str | None = None
@@ -262,8 +264,11 @@ class Store:
         self.feeds, self.checked, self.lock = feeds, 0.0, asyncio.Lock()
 
     async def _one(self, client, f):
+        if time.time() - f.tried < f.every:
+            return
+        f.tried = time.time()
         try:
-            f.features = await f.fetch(client)
+            f.features = await asyncio.wait_for(f.fetch(client), 18)
             f.ok, f.updated, f.error = True, time.time(), None
         except Exception as e:                       # one bad feed must not hide the rest
             f.ok, f.error = False, type(e).__name__

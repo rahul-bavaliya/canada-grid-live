@@ -23,7 +23,7 @@ class Client:
         if any(f in url for f in self.fail):
             data = {"error": {"code": 500, "message": "down"}}
         else:
-            k = params["resultOffset"] // o.PAGE
+            k = params.get("resultOffset", 0)
             data = {"features": rows if k == 0 else []}
 
         class R:
@@ -48,7 +48,7 @@ def test_tile_layers_by_zoom():
     c = Client()
     asyncio.run(o.fetch_tile(c, 12, x >> 2, y >> 2))
     assert not any("Secondary" in u or "Pole" in u for u, _ in c.calls)
-    assert not any("POLE_CONDITION" in p["outFields"] for _, p in c.calls)
+    assert not any("POLE_CONDITION" in p.get("outFields", "") for _, p in c.calls)
 
 
 def test_failed_layer_is_reported_not_hidden():
@@ -66,3 +66,21 @@ def test_house_uses_its_own_service_wire():
 
 def test_outside_coverage():
     assert asyncio.run(o.house_connection(Client(), 43.65, -79.38, [])) is None
+
+
+def test_us_and_ontario_shapes():
+    pge = next(s for s in o.SOURCES if s.id == "us-pge")
+    row = {"attributes": {"FeederName": "OAKLAND 1101", "voltage_kv": 12}, "geometry": {"paths": [[[-122.1, 37.1], [-122.2, 37.2]]]}}
+    a, b = o.to_feature(pge, row), o.to_feature(pge, row)
+    assert a["properties"]["feeder"] == "OAKLAND 1101" and a["properties"]["voltage"] == 12 and a["properties"]["id"] == b["properties"]["id"]
+    on = next(s for s in o.SOURCES if s.id == "on-oeb")
+    f = o.to_feature(on, {"attributes": {"ldc_name": "Toronto Hydro", "feeder_ltl_voltage_3ph": 13.8, "configuration": "Underground"},
+                          "geometry": {"rings": [[[-79, 43], [-79.1, 43], [-79.1, 43.1], [-79, 43]]]}})
+    assert f["geometry"]["type"] == "Polygon" and f["properties"]["owner"] == "Toronto Hydro" and f["properties"]["build"] == "Underground"
+
+
+def test_source_ids_unique_and_probes_inside_box():
+    assert len({s.id for s in o.SOURCES}) == len(o.SOURCES)
+    for s in o.SOURCES:
+        if s.probe:
+            assert s.box[0] < s.probe[0] < s.box[2] and s.box[1] < s.probe[1] < s.box[3], s.id

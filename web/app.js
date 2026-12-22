@@ -2,7 +2,7 @@ import { findSuspects } from './suspects.js';
 import { estimateLocal, insideOutages } from './estimate.js';
 
 const $ = id => document.getElementById(id);
-const CANADA = [[-141, 41.5], [-52, 70]];
+const HOME = [[-135, 25], [-55, 62]];
 const EMPTY = { type: 'FeatureCollection', features: [] };
 const LINE_ZOOM = 9;                 // local lines only exist in tiles from about here
 const LOCAL_ZOOM = 14;               // street-level estimates appear from here
@@ -22,7 +22,7 @@ const font = ['Noto Sans Regular'];
 const homePad = () => innerWidth > 760 ? { left: 370, right: 20, top: 60, bottom: 20 } : { left: 10, right: 10, top: 60, bottom: innerHeight * 0.52 };
 
 const map = new maplibregl.Map({
-  container: 'map', hash: true, maxPitch: 80, bounds: CANADA, fitBoundsOptions: { padding: homePad() }, attributionControl: false,
+  container: 'map', hash: true, maxPitch: 80, bounds: HOME, fitBoundsOptions: { padding: homePad() }, attributionControl: false,
   style: {
     version: 8,
     projection: { type: 'globe' },
@@ -39,7 +39,7 @@ const map = new maplibregl.Map({
       towers: { type: 'geojson', data: EMPTY }, outages: { type: 'geojson', data: EMPTY },
       marks: { type: 'geojson', data: EMPTY }, suspects: { type: 'geojson', data: EMPTY },
       trace: { type: 'geojson', data: EMPTY }, local: { type: 'geojson', data: EMPTY, tolerance: 0.2 },
-      official: { type: 'geojson', data: EMPTY, tolerance: 0.2, attribution: 'Local lines: SaskPower, Utility Safety Partners' },
+      official: { type: 'geojson', data: EMPTY, tolerance: 0.2, attribution: 'Local lines: utilities named in the panel' },
     },
     layers: [
       { id: 'bg', type: 'background', paint: { 'background-color': '#142027' } },
@@ -61,9 +61,11 @@ const map = new maplibregl.Map({
         paint: { 'line-color': '#d2f25a', 'line-opacity': 0.8, 'line-width': ['interpolate', ['linear'], ['zoom'], 15, 0.6, 18, 1.6] } },
       { id: 'local-out', type: 'line', source: 'local', filter: ['==', ['get', 'kind'], 'out'], minzoom: LOCAL_ZOOM,
         paint: { 'line-color': '#ff4a32', 'line-width': ['interpolate', ['linear'], ['zoom'], 14, 2.4, 17, 4.5], 'line-dasharray': [3, 1.5] } },
-      { id: 'official-case', type: 'line', source: 'official', filter: ['!=', ['get', 'kind'], 'pole'], layout: { 'line-join': 'round' },
+      { id: 'corridor', type: 'fill', source: 'official', filter: ['==', ['get', 'kind'], 'corridor'],
+        paint: { 'fill-color': '#45b4e8', 'fill-opacity': 0.22, 'fill-outline-color': '#9fe0ff' } },
+      { id: 'official-case', type: 'line', source: 'official', filter: ['!=', ['geometry-type'], 'Polygon'], layout: { 'line-join': 'round' },
         paint: { 'line-color': '#04121a', 'line-opacity': 0.65, 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 1.6, 17, ['match', ['get', 'kind'], ['secondary', 'service'], 3.6, 6]] } },
-      { id: 'official', type: 'line', source: 'official', filter: ['!=', ['get', 'kind'], 'pole'], layout: { 'line-join': 'round' },
+      { id: 'official', type: 'line', source: 'official', filter: ['!=', ['geometry-type'], 'Polygon'], layout: { 'line-join': 'round' },
         paint: { 'line-color': ['match', ['get', 'kind'], 'transmission', '#9fe0ff', ['secondary', 'service'], '#8ce0c0', '#45b4e8'],
           'line-width': ['interpolate', ['linear'], ['zoom'], 12, ['match', ['get', 'kind'], 'transmission', 1.6, 0.9], 17, ['match', ['get', 'kind'], ['secondary', 'service'], 1.8, 3.6]] } },
       { id: 'line-case', type: 'line', source: 'power', 'source-layer': 'power_line', layout: { 'line-join': 'round' },
@@ -128,7 +130,7 @@ const num = n => n.toLocaleString('en-CA');
 const people = p => p.customers_text ? `${p.customers_text} customers` : p.customers == null ? 'Customer count not published' : `${num(p.customers)} customer${p.customers === 1 ? '' : 's'}`;
 const lineName = p => [p.name || ({ cable: 'Underground cable', minor_cable: 'Underground cable', minor_line: 'Distribution line' }[p.type] ?? 'Unnamed line'),
   p.voltage ? `${p.voltage} kV` : 'voltage not mapped'].join(', ');
-const officialName = p => `${p.owner} ${{ transmission: 'transmission line', primary: 'distribution line', secondary: 'low-voltage line', service: 'service wire to a building' }[p.kind]}`;
+const officialName = p => `${p.owner} ${{ transmission: 'transmission line', primary: 'distribution line', secondary: 'low-voltage line', service: 'service wire to a building', corridor: 'feeder corridor' }[p.kind]}`;
 function anchor(g) {
   if (!g) return null;
   if (g.type === 'Point') return g.coordinates;
@@ -172,7 +174,7 @@ async function loadOutages() {
   const hurt = outages.filter(o => o.properties.damage);
   $('damage').hidden = !hurt.length;
   $('damagelist').replaceChildren(...hurt.map(row));
-  $('feeds').replaceChildren(...data.feeds.map(f => el('li', {}, el('span', { textContent: f.name }),
+  $('feeds').replaceChildren(...[...data.feeds].sort((a, b) => a.name.localeCompare(b.name)).map(f => el('li', {}, el('span', { textContent: f.name }),
     el('span', { className: f.ok ? 'quiet' : 'bad', textContent: f.ok ? `${f.count} outage${f.count === 1 ? '' : 's'}` : f.count ? `${f.count}, not updating` : 'No connection' }))));
   const top = [...outages].sort((a, b) => (b.properties.customers || 0) - (a.properties.customers || 0)).slice(0, 25);
   $('list').replaceChildren(...top.map(row));
@@ -184,7 +186,7 @@ async function loadOutages() {
 function row(o) {
   const p = o.properties;
   return el('li', {}, el('button', { onclick: () => pick(o, true) }, el('b', { textContent: p.customers == null ? '–' : num(p.customers) }),
-      el('span', {}, p.area || feeds[p.feed].province, el('small', { textContent: [feeds[p.feed].name, p.cause].filter(Boolean).join(', ') }))));
+      el('span', {}, p.area || feeds[p.feed].province, el('small', { textContent: [p.utility || feeds[p.feed].name, p.cause].filter(Boolean).join(', ') }))));
 }
 
 function tick() {
@@ -201,7 +203,7 @@ function pick(o, move) {
 }
 
 function renderOutage(sus) {
-  const p = selected.properties, f = feeds[p.feed];
+  const p = selected.properties, f = { ...feeds[p.feed], name: p.utility || feeds[p.feed].name };
   let note, items = [];
   const lead = p.damage ? `${f.name} reports wire damage here. It does not say which wire. ` : '';
   if (p.precision === 'region') note = `${f.name} publishes only a general location for this one, so the line cannot be narrowed down.`;
@@ -261,7 +263,8 @@ function refreshLocal() {
 /* ---------- utility-published local lines ---------- */
 const lineTiles = new Map();         // "z/x/y" -> tile, or null while loading
 let officialKey = '', officialLines = [], officialPoles = [];
-const PROVINCES = [[-110.01, 49, -101.36, 60], [-120, 49, -109.99, 60]];   // Saskatchewan, Alberta (rough boxes)
+let areas = [];                      // boxes where some utility publishes lines
+api('/api/coverage').then(a => { areas = a; soon(); }, () => {});
 const centreTile = z => { const c = map.getCenter(), n = 2 ** z, r = c.lat * Math.PI / 180; return [(c.lng + 180) / 360 * n, (1 - Math.asinh(Math.tan(r)) / Math.PI) / 2 * n]; };
 function officialCovers() {
   const [x, y] = centreTile(14).map(Math.floor), t = lineTiles.get(`14/${x}/${y}`) || lineTiles.get(`12/${x >> 2}/${y >> 2}`);
@@ -276,7 +279,7 @@ function refreshOfficial() {
     for (let x = Math.floor(tx(b.getWest())); x <= tx(b.getEast()); x++) for (let y = Math.floor(ty(b.getNorth())); y <= ty(b.getSouth()); y++) {
       const w = x / n * 360 - 180, e = (x + 1) / n * 360 - 180;
       const lat = t => Math.atan(Math.sinh(Math.PI * (1 - 2 * t / n))) * 180 / Math.PI;
-      if (PROVINCES.some(p => w < p[2] && e > p[0] && lat(y + 1) < p[3] && lat(y) > p[1])) keys.push([Math.hypot(x + 0.5 - cx, y + 0.5 - cy), `${z}/${x}/${y}`]);
+      if (areas.some(p => w < p[2] && e > p[0] && lat(y + 1) < p[3] && lat(y) > p[1])) keys.push([Math.hypot(x + 0.5 - cx, y + 0.5 - cy), `${z}/${x}/${y}`]);
     }
     keys.sort((a, c) => a[0] - c[0]).splice(16);    // nearest tiles first; a tilted view can see very far
   }
@@ -290,13 +293,15 @@ function refreshOfficial() {
   if (lineTiles.size > 200) for (const k of [...lineTiles.keys()].slice(0, 80)) if (!keys.some(q => q[1] === k)) lineTiles.delete(k);
   const ready = keys.map(k => k[1]).filter(k => lineTiles.get(k)), sig = ready.sort().join();
   $('linestatus').hidden = zoom < OFFICIAL_ZOOM || !keys.length;
-  $('linestatus').textContent = keys.some(([, k]) => !lineTiles.get(k)) ? 'Loading utility line data…' : 'Showing utility-published overhead lines.';
+  $('linestatus').textContent = keys.some(([, k]) => !lineTiles.get(k)) ? 'Loading utility line data…' : officialKey === sig ? $('linestatus').textContent : '';
   if (sig === officialKey) return;
   officialKey = sig;
   const all = new Map(ready.flatMap(k => lineTiles.get(k).features).map(f => [f.properties.id, f]));
-  officialLines = [...all.values()].filter(f => f.properties.kind !== 'pole');
+  officialLines = [...all.values()].filter(f => !['pole', 'corridor'].includes(f.properties.kind));
   officialPoles = [...all.values()].filter(f => f.properties.kind === 'pole');
-  map.getSource('official').setData(fc(officialLines));
+  map.getSource('official').setData(fc([...all.values()].filter(f => f.properties.kind !== 'pole')));
+  const owners = [...new Set([...all.values()].map(f => f.properties.owner))];
+  if (owners.length) $('linestatus').textContent = `Lines published by ${owners.slice(0, 4).join(', ')}${owners.length > 4 ? ' and others' : ''}.`;
 }
 
 /* ---------- estimated neighbourhood lines ---------- */
@@ -370,10 +375,10 @@ map.on('click', e => {
   const hit = map.queryRenderedFeatures(near, { layers: ['mark', 'outage-area'] })[0];
   if (hit) { const o = outages.find(x => x.properties.id === hit.properties.id); if (o) return pick(o, map.getZoom() < LINE_ZOOM); }
   const line = map.queryRenderedFeatures(near, { layers: ['line', 'substation-dot', 'substation'] })[0];
-  const real = !line && map.queryRenderedFeatures(near, { layers: ['official'] })[0];
+  const real = !line && map.queryRenderedFeatures(near, { layers: ['official', 'corridor'] })[0];
   if (real) { const p = real.properties; selected = null;
-    return showDetail(el('h2', { textContent: officialName(p) }), facts([['Voltage', p.voltage && `${p.voltage} kV`], ['Feeder', p.feeder]]),
-      el('p', { className: 'quiet', textContent: 'Published by the utility on its overhead line safety map. Underground cables are not included. Never use this for digging or safety clearances.' })); }
+    return showDetail(el('h2', { textContent: officialName(p) }), facts([['Voltage', p.voltage && `${p.voltage} kV`], ['Feeder', p.feeder], ['Construction', p.build]]),
+      el('p', { className: 'quiet', textContent: p.kind === 'corridor' ? 'Ontario publishes a band around each feeder, not the exact wire. Never use this for digging or safety clearances.' : 'Published by the utility on a public map. Some sections, often underground, may be missing. Never use this for digging or safety clearances.' })); }
   if (!line && map.queryRenderedFeatures(near, { layers: ['local', 'local-drop'] }).length) { selected = null;
     showDetail(el('h2', { textContent: 'Estimated local line' }), el('p', { className: 'quiet', textContent: 'No real local line is mapped here. This one is a guess: along the back lane if there is one, otherwise along the street. The real wires may run elsewhere. Never use it for digging or safety.' }),
     el('p', {}, el('a', { href: `https://www.openstreetmap.org/edit#map=19/${e.lngLat.lat.toFixed(5)}/${e.lngLat.lng.toFixed(5)}`, target: '_blank', rel: 'noopener', textContent: 'Know the real line? Add it on OpenStreetMap' }))); }
@@ -389,7 +394,7 @@ $('search').onsubmit = async e => {
   try {
     const rows = await api(`/api/search?q=${encodeURIComponent($('q').value)}`);
     $('results').replaceChildren(...(rows.length ? rows.map(r => el('li', {}, el('button', { type: 'button', textContent: r.name, onclick: () => { $('results').replaceChildren(); traceHouse(r.lon, r.lat); } })))
-      : [el('li', { className: 'quiet', textContent: 'No match in Canada. Try adding the city.' })]));
+      : [el('li', { className: 'quiet', textContent: 'No match in Canada or the US. Try adding the city.' })]));
   } catch (err) { $('results').replaceChildren(el('li', { className: 'quiet', textContent: err.message })); }
 };
 function openPanel(on) { $('body').hidden = !on; $('collapse').textContent = on ? 'Hide' : 'Show'; $('collapse').setAttribute('aria-expanded', on); }
@@ -402,7 +407,7 @@ for (const b of document.querySelectorAll('[data-base]')) b.onclick = () => {
 };
 $('tilt').onclick = () => map.easeTo({ pitch: map.getPitch() > 20 ? 0 : 60, duration: calm ? 0 : 700 });
 map.on('pitchend', () => $('tilt').setAttribute('aria-pressed', map.getPitch() > 20));
-$('home').onclick = () => map.fitBounds(CANADA, { padding: homePad(), pitch: 0, bearing: 0, duration: calm ? 0 : 2000 });
+$('home').onclick = () => map.fitBounds(HOME, { padding: homePad(), pitch: 0, bearing: 0, duration: calm ? 0 : 2000 });
 
 map.on('load', () => {
   map.setTerrain({ source: 'terrain', exaggeration: 1.2 });
