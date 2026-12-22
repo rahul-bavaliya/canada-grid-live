@@ -1,9 +1,13 @@
 import { findSuspects } from './suspects.js';
+import { estimateLocal, insideOutages } from './estimate.js';
 
 const $ = id => document.getElementById(id);
 const CANADA = [[-141, 41.5], [-52, 70]];
 const EMPTY = { type: 'FeatureCollection', features: [] };
 const LINE_ZOOM = 9;                 // local lines only exist in tiles from about here
+const LOCAL_ZOOM = 14;               // street-level estimates appear from here
+const DROP_ZOOM = 15;                // and a line to every building from here
+const POLL_MS = 30000;
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const fc = features => ({ type: 'FeatureCollection', features });
 const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
@@ -33,7 +37,7 @@ const map = new maplibregl.Map({
         tiles: ['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'], attribution: 'Terrain: Mapzen / AWS' },
       towers: { type: 'geojson', data: EMPTY }, outages: { type: 'geojson', data: EMPTY },
       marks: { type: 'geojson', data: EMPTY }, suspects: { type: 'geojson', data: EMPTY },
-      trace: { type: 'geojson', data: EMPTY },
+      trace: { type: 'geojson', data: EMPTY }, local: { type: 'geojson', data: EMPTY, tolerance: 0.2 },
     },
     layers: [
       { id: 'bg', type: 'background', paint: { 'background-color': '#142027' } },
@@ -44,9 +48,17 @@ const map = new maplibregl.Map({
       { id: 'border', type: 'line', source: 'base', 'source-layer': 'boundary', filter: ['<=', ['get', 'admin_level'], 4],
         paint: { 'line-color': '#c5d3d8', 'line-opacity': 0.45, 'line-width': 0.8 } },
       { id: 'outage-area', type: 'fill', source: 'outages', filter: ['!=', ['geometry-type'], 'Point'],
-        paint: { 'fill-color': '#ff4a32', 'fill-opacity': 0.24 } },
+        paint: { 'fill-color': '#ff4a32', 'fill-opacity': ['case', ['get', 'approx'], 0.12, 0.32] } },
       { id: 'outage-edge', type: 'line', source: 'outages', filter: ['!=', ['geometry-type'], 'Point'],
-        paint: { 'line-color': '#ff4a32', 'line-width': 1.2, 'line-dasharray': [3, 2] } },
+        paint: { 'line-color': '#ff8a78', 'line-width': ['case', ['get', 'approx'], 1, 2.4] } },
+      { id: 'local-case', type: 'line', source: 'local', filter: ['==', ['get', 'kind'], 'local'], minzoom: LOCAL_ZOOM,
+        paint: { 'line-color': '#0f1c22', 'line-opacity': 0.55, 'line-width': ['interpolate', ['linear'], ['zoom'], 14, 2.6, 17, 5] } },
+      { id: 'local', type: 'line', source: 'local', filter: ['==', ['get', 'kind'], 'local'], minzoom: LOCAL_ZOOM,
+        paint: { 'line-color': '#d2f25a', 'line-width': ['interpolate', ['linear'], ['zoom'], 14, 1.2, 17, 2.6], 'line-dasharray': [3, 1.5] } },
+      { id: 'local-drop', type: 'line', source: 'local', filter: ['==', ['get', 'kind'], 'drop'], minzoom: DROP_ZOOM,
+        paint: { 'line-color': '#d2f25a', 'line-opacity': 0.8, 'line-width': ['interpolate', ['linear'], ['zoom'], 15, 0.6, 18, 1.6] } },
+      { id: 'local-out', type: 'line', source: 'local', filter: ['==', ['get', 'kind'], 'out'], minzoom: LOCAL_ZOOM,
+        paint: { 'line-color': '#ff4a32', 'line-width': ['interpolate', ['linear'], ['zoom'], 14, 2.4, 17, 4.5], 'line-dasharray': [3, 1.5] } },
       { id: 'line-case', type: 'line', source: 'power', 'source-layer': 'power_line', layout: { 'line-join': 'round' },
         paint: { 'line-color': '#04121a', 'line-opacity': 0.7,
           'line-width': ['interpolate', ['linear'], ['zoom'], 3, 1.6, 8, 3.2, 14, 5.5] } },
@@ -84,6 +96,9 @@ const map = new maplibregl.Map({
           'circle-stroke-color': ['match', ['get', 'precision'], 'region', '#ffb03a', '#ffffff'], 'circle-stroke-width': 1.3,
           'circle-radius': ['match', ['get', 'precision'], 'region', 14,
             ['interpolate', ['linear'], ['sqrt', ['coalesce', ['get', 'customers'], 1]], 1, 4, 30, 10, 120, 24]] } },
+      { id: 'damage', type: 'symbol', source: 'marks', filter: ['==', ['get', 'damage'], true],
+        layout: { 'text-field': '!  Wire damage', 'text-font': ['Noto Sans Bold'], 'text-size': 13, 'text-anchor': 'left', 'text-offset': [0.9, 0], 'text-optional': true },
+        paint: { 'text-color': '#ffffff', 'text-halo-color': '#b3200c', 'text-halo-width': 3 } },
       { id: 'trace-end', type: 'circle', source: 'trace', filter: ['==', ['geometry-type'], 'Point'],
         paint: { 'circle-radius': 7, 'circle-color': '#d2f25a', 'circle-stroke-color': '#0f1c22', 'circle-stroke-width': 2 } },
     ],
@@ -100,7 +115,7 @@ async function api(path) {
   if (!r.ok) { const e = await r.json().catch(() => ({})); throw new Error(typeof e.detail === 'string' ? e.detail : 'That request did not work.'); }
   return r.json();
 }
-const fly = (center, zoom, pitch = 55) => map.flyTo({ center, zoom, pitch, duration: calm ? 0 : 2600 });
+const fly = (center, zoom, pitch = 55) => map.flyTo({ center, zoom, pitch, offset: innerWidth > 760 ? [175, 0] : [0, -innerHeight * 0.22], duration: calm ? 0 : 2600 });
 const when = iso => iso ? new Date(iso).toLocaleString('en-CA', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }) : null;
 const num = n => n.toLocaleString('en-CA');
 const people = p => p.customers_text ? `${p.customers_text} customers` : p.customers == null ? 'Customer count not published' : `${num(p.customers)} customer${p.customers === 1 ? '' : 's'}`;
@@ -119,29 +134,56 @@ function showDetail(...kids) {
   $('detail').replaceChildren(close, ...kids); $('detail').hidden = false; openPanel(true); $('body').scrollTop = 0;
 }
 
+// Marker-only outages get a rough circle, drawn fainter than a published area.
+const circle = ([x, y], r) => ({ type: 'Polygon', coordinates: [Array.from({ length: 49 }, (_, i) => { const a = i / 24 * Math.PI;
+  return [x + r * Math.cos(a) / (111320 * Math.cos(y * Math.PI / 180)), y + r * Math.sin(a) / 110540]; })] });
+const areaOf = o => o.geometry.type === 'Point' ? { ...o, geometry: circle(o.geometry.coordinates, 400), properties: { ...o.properties, approx: true } } : { ...o, properties: { ...o.properties, approx: false } };
+const outageRings = () => outages.filter(o => o.properties.precision === 'area').flatMap(o => o.geometry.type === 'Polygon' ? [o.geometry.coordinates[0]] : o.geometry.coordinates.map(p => p[0]));
+
 /* ---------- outages ---------- */
-let outages = [], feeds = {}, selected = null;
+let outages = [], feeds = {}, selected = null, checked = 0, loading = false;
 
 async function loadOutages() {
+  if (loading) return;
+  loading = true;
   let data;
-  try { data = await api('/api/outages'); } catch { $('count').textContent = 'Could not reach the outage service. Retrying in a minute.'; return; }
+  try { data = await api('/api/outages'); } catch { $('live').textContent = 'Connection lost. Retrying every 30 seconds.'; $('live').className = 'bad'; return; } finally { loading = false; }
+  if (checked && data.checked > checked) {
+    const was = new Set(outages.map(o => o.properties.id)), now = new Set(data.features.map(o => o.properties.id));
+    const added = [...now].filter(i => !was.has(i)).length, gone = [...was].filter(i => !now.has(i)).length;
+    if (added || gone) toast([added && `${added} new outage${added > 1 ? 's' : ''}`, gone && `${gone} no longer listed`].filter(Boolean).join(', '));
+  }
+  checked = data.checked; tick();
   outages = data.features; feeds = Object.fromEntries(data.feeds.map(f => [f.id, f]));
-  map.getSource('outages').setData(fc(outages.filter(o => o.geometry)));
+  map.getSource('outages').setData(fc(outages.filter(o => o.geometry && o.properties.precision !== 'region').map(areaOf)));
   map.getSource('marks').setData(fc(outages.filter(o => o.geometry).map(o => ({ type: 'Feature', geometry: { type: 'Point', coordinates: anchor(o.geometry) }, properties: o.properties }))));
 
   const up = data.feeds.filter(f => f.ok).length;
   $('total').textContent = num(outages.reduce((s, o) => s + (o.properties.customers || 0), 0));
-  $('count').textContent = `${num(outages.length)} outages from ${up} of ${data.feeds.length} connected utilities. Checked ${new Date(data.checked * 1000).toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit', hour12: false })}.`;
+  $('count').textContent = `${num(outages.length)} outages from ${up} of ${data.feeds.length} connected utilities.`;
+  const hurt = outages.filter(o => o.properties.damage);
+  $('damage').hidden = !hurt.length;
+  $('damagelist').replaceChildren(...hurt.map(row));
   $('feeds').replaceChildren(...data.feeds.map(f => el('li', {}, el('span', { textContent: f.name }),
     el('span', { className: f.ok ? 'quiet' : 'bad', textContent: f.ok ? `${f.count} outage${f.count === 1 ? '' : 's'}` : f.count ? `${f.count}, not updating` : 'No connection' }))));
   const top = [...outages].sort((a, b) => (b.properties.customers || 0) - (a.properties.customers || 0)).slice(0, 25);
-  $('list').replaceChildren(...top.map(o => {
-    const p = o.properties;
-    return el('li', {}, el('button', { onclick: () => pick(o, true) }, el('b', { textContent: p.customers == null ? '–' : num(p.customers) }),
-      el('span', {}, p.area || feeds[p.feed].province, el('small', { textContent: [feeds[p.feed].name, p.cause].filter(Boolean).join(', ') }))));
-  }));
+  $('list').replaceChildren(...top.map(row));
   if (selected) { selected = outages.find(o => o.properties.id === selected.properties.id) || null; if (!selected) { $('detail').hidden = true; toast('That outage is no longer listed.'); } }
-  refreshLocal();
+  localKey = '';
+  refreshLocal(); refreshEstimate();
+}
+
+function row(o) {
+  const p = o.properties;
+  return el('li', {}, el('button', { onclick: () => pick(o, true) }, el('b', { textContent: p.customers == null ? '–' : num(p.customers) }),
+      el('span', {}, p.area || feeds[p.feed].province, el('small', { textContent: [feeds[p.feed].name, p.cause].filter(Boolean).join(', ') }))));
+}
+
+function tick() {
+  if (!checked) return;
+  const s = Math.max(0, Math.round(Date.now() / 1000 - checked));
+  $('live').className = s > 150 ? 'bad' : 'ok';
+  $('live').textContent = s > 150 ? `Last update ${Math.round(s / 60)} min ago` : `Live, checked ${s} s ago`;
 }
 
 function pick(o, move) {
@@ -153,19 +195,22 @@ function pick(o, move) {
 function renderOutage(sus) {
   const p = selected.properties, f = feeds[p.feed];
   let note, items = [];
+  const lead = p.damage ? `${f.name} reports wire damage here. It does not say which wire. ` : '';
   if (p.precision === 'region') note = `${f.name} publishes only a general location for this one, so the line cannot be narrowed down.`;
   else if (!sus) note = 'Checking the lines in this area…';
   else if (map.getZoom() < LINE_ZOOM) note = 'Zoom in to see which lines are inside this outage.';
-  else if (!sus.length) note = 'No mapped power line falls inside this outage. Local lines here may not be in OpenStreetMap yet.';
+  else if (!sus.length) note = lead + (p.precision === 'area' ? 'No real line is mapped inside this outage. The red dashed lines are estimated local lines without power, and the fault is likely on or near one of them.' : 'No real line is mapped near this outage, and the utility published only a marker.');
   else {
-    note = `${f.name} publishes the affected location, not the faulted line. These mapped lines are inside it:`;
+    note = `${lead || `${f.name} publishes the affected location, not the broken line. `}The fault is likely on or near one of these:`;
     items = sus.slice(0, 6).map(s => { const li = el('li', { textContent: lineName(s.properties) + (s.grade === 'likely' ? '' : ' (passing through)') });
       li.style.setProperty('--c', s.grade === 'likely' ? '#ff4a32' : '#ffb03a'); return li; });
     if (sus.length > 6) items.push(el('li', { className: 'quiet', textContent: `and ${sus.length - 6} more` }));
   }
   showDetail(el('h2', { textContent: p.area || `${f.province} outage` }), el('p', { textContent: people(p) + (p.planned ? ', planned work' : '') }),
+    ...(p.damage ? [el('p', { className: 'warn', textContent: 'Wire damage reported. Stay at least 10 metres away and call 911 if you see a line down.' })] : []),
+    ...(p.precision === 'point' ? [el('p', { className: 'quiet', textContent: 'The circle is approximate. The utility did not publish the exact area.' })] : []),
     facts([['Utility', f.name], ['Cause', p.cause], ['Status', p.status], ['Off since', when(p.start)], ['Expected back', when(p.etr)]]),
-    el('h2', { textContent: 'Suspected lines' }), el('p', { className: 'quiet', textContent: note }), el('ul', {}, ...items));
+    el('h2', { textContent: 'Possible broken lines' }), el('p', { className: 'quiet', textContent: note }), el('ul', {}, ...items));
 }
 
 /* ---------- things computed from the tiles in view ---------- */
@@ -179,7 +224,8 @@ function refreshLocal() {
     for (const o of outages) {
       if (!o.geometry || (!b.contains(anchor(o.geometry)) && o !== selected)) continue;
       const sus = findSuspects(o, lines);
-      for (const s of sus) marks.push({ type: 'Feature', geometry: { type: 'MultiLineString', coordinates: s.parts }, properties: { grade: s.grade } });
+      const shape = areaOf(o).geometry, rings = shape.type === 'Polygon' ? [shape.coordinates[0]] : shape.coordinates.map(p => p[0]);
+      for (const s of sus) { const cut = insideOutages(s.parts, rings); marks.push({ type: 'Feature', geometry: { type: 'MultiLineString', coordinates: cut.length ? cut : s.parts }, properties: { grade: s.grade } }); }
       if (o === selected) renderOutage(sus.length || map.isSourceLoaded('power') ? sus : null);
     }
   } else if (selected) renderOutage([]);
@@ -199,6 +245,34 @@ function refreshLocal() {
   lastKey = key;
   map.getSource('suspects').setData(fc(marks)); map.getSource('towers').setData(fc(towers));
 }
+
+/* ---------- estimated neighbourhood lines ---------- */
+let showLocal = true, localKey = '';
+function refreshEstimate() {
+  if (!map.getSource('local')) return;
+  const z = map.getZoom(), on = showLocal && z >= LOCAL_ZOOM;
+  let features = [];
+  if (on) {
+    const b = map.getBounds(), c = map.getCenter();
+    // A tilted view can reach the horizon; keep the work to about 3 km around the centre.
+    const dy = 0.027, dx = dy / Math.cos(c.lat * Math.PI / 180), q = sourceLayer => map.querySourceFeatures('base', { sourceLayer });
+    features = estimateLocal({
+      streets: q('transportation'), buildings: q('building'),
+      lines: map.querySourceFeatures('power', { sourceLayer: 'power_line' }),
+      substations: map.querySourceFeatures('power', { sourceLayer: 'power_substation_point' }),
+      bounds: [Math.max(b.getWest(), c.lng - dx), Math.max(b.getSouth(), c.lat - dy), Math.min(b.getEast(), c.lng + dx), Math.min(b.getNorth(), c.lat + dy)],
+      drops: z >= DROP_ZOOM,
+    });
+  }
+  const rings = features.length ? outageRings() : [];
+  if (rings.length) for (const c of insideOutages(features.map(f => f.geometry.coordinates), rings)) features.push({ type: 'Feature', properties: { kind: 'out' }, geometry: { type: 'LineString', coordinates: c } });
+  const at = f => f?.geometry.coordinates[0].map(v => v.toFixed(5));
+  const key = `${features.length}|${at(features[0])}|${at(features.at(-1))}`;
+  if (key === localKey) return;
+  localKey = key;
+  map.getSource('local').setData(fc(features));
+}
+$('local').onclick = () => { showLocal = !showLocal; $('local').setAttribute('aria-pressed', showLocal); refreshEstimate(); };
 
 /* ---------- house trace ---------- */
 let tracing = false;
@@ -239,6 +313,8 @@ map.on('click', e => {
   const hit = map.queryRenderedFeatures(near, { layers: ['mark', 'outage-area'] })[0];
   if (hit) { const o = outages.find(x => x.properties.id === hit.properties.id); if (o) return pick(o, map.getZoom() < LINE_ZOOM); }
   const line = map.queryRenderedFeatures(near, { layers: ['line', 'substation-dot', 'substation'] })[0];
+  if (!line && map.queryRenderedFeatures(near, { layers: ['local', 'local-drop'] }).length) { selected = null;
+    showDetail(el('h2', { textContent: 'Estimated local line' }), el('p', { className: 'quiet', textContent: 'No real local line is mapped here. This one is sketched along the street from public street and building shapes. The real wires may run elsewhere.' })); }
   if (line) { const p = line.properties, sub = line.layer.id !== 'line'; selected = null;
     showDetail(el('h2', { textContent: sub ? p.name || 'Unnamed substation' : lineName(p) }), facts([['Type', sub ? 'Substation' : (p.type || 'line').replace('_', ' ')], ['Operator', p.operator], ['Voltage', p.voltage && `${p.voltage} kV`], ['Circuits', p.circuits && String(p.circuits)]])); }
 });
@@ -268,11 +344,17 @@ $('home').onclick = () => map.fitBounds(CANADA, { padding: homePad(), pitch: 0, 
 
 map.on('load', () => {
   map.setTerrain({ source: 'terrain', exaggeration: 1.2 });
-  loadOutages(); setInterval(loadOutages, 60000);
 });
 // Recompute as tiles arrive, not only on idle: one slow source can delay idle.
 let pending;
-const soon = () => { pending ??= setTimeout(() => { pending = null; refreshLocal(); }, 250); };
+const soon = () => { pending ??= setTimeout(() => { pending = null; refreshLocal(); refreshEstimate(); }, 350); };
+// Outages load as soon as the style is ready, without waiting for imagery.
+map.once('style.load', () => {
+  loadOutages();
+  setInterval(() => { if (!document.hidden) loadOutages(); }, POLL_MS);
+  setInterval(tick, 1000);
+});
+document.addEventListener('visibilitychange', () => { if (!document.hidden && checked) loadOutages(); });
 map.on('idle', soon); map.on('moveend', soon);
-map.on('sourcedata', e => { if (e.sourceId === 'power') soon(); });
+map.on('sourcedata', e => { if (e.sourceId === 'power' || e.sourceId === 'base') soon(); });
 window.gridMap = map;

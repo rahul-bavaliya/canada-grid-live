@@ -8,6 +8,7 @@ precision tells the map how exact the location is:
 """
 import asyncio
 import json
+import re
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -16,8 +17,12 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
-REFRESH_S = 55           # browsers poll every 60 s, so each poll gets fresh data
+REFRESH_S = 25           # browsers poll every 30 s, so each poll gets fresh data
 DROP_AFTER_S = 3600      # stop showing outages if a feed is dead for an hour
+
+
+# Causes where the utility itself says a wire or pole is damaged.
+DAMAGE = re.compile(r"\bwires?\b|\bconductor|\bdowned\b|\bline (is )?(down|damage)|\bpoles? (is )?(down|broken|damage)|\bbroken pole", re.I)
 
 
 def outage(feed, oid, geometry, precision, **p):
@@ -25,6 +30,7 @@ def outage(feed, oid, geometry, precision, **p):
                 customers_text=None, cause=None, status=None, area=None,
                 start=None, etr=None, planned=False)
     base.update(p)
+    base["damage"] = bool(DAMAGE.search(base["cause"] or ""))
     return {"type": "Feature", "geometry": geometry, "properties": base}
 
 

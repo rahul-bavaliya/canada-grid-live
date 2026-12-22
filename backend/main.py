@@ -37,8 +37,8 @@ def remember(key, value):
 
 @app.get("/api/outages")
 async def outages(response: Response):
-    # Let the host's CDN share one answer between visitors for 30 s.
-    response.headers["Cache-Control"] = "public, max-age=0, s-maxage=30"
+    # Let the host's CDN share one answer between visitors for 10 s.
+    response.headers["Cache-Control"] = "public, max-age=0, s-maxage=10"
     return await store.snapshot(app.state.http)
 
 

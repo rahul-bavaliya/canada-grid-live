@@ -30,6 +30,12 @@
     <section id="summary">
       <p><strong id="total">–</strong> customers without power</p>
       <p id="count" class="quiet">Loading outages…</p>
+      <p id="live"></p>
+    </section>
+
+    <section id="damage" hidden>
+      <h2>Wire damage reported</h2>
+      <ol id="damagelist"></ol>
     </section>
 
     <section>
@@ -48,6 +54,7 @@
 <div id="views" role="group" aria-label="Map view">
   <button data-base="satellite" aria-pressed="true">Satellite</button>
   <button data-base="dark" aria-pressed="false">Dark</button>
+  <button id="local" aria-pressed="true">Estimates</button>
   <button id="tilt" aria-pressed="false">Tilt</button>
   <button id="home">Canada</button>
 </div>
@@ -56,8 +63,9 @@
   <span><i style="background:#f4fbff;height:4px"></i>315 kV+</span>
   <span><i style="background:#9fe0ff;height:3px"></i>100–314 kV</span>
   <span><i style="background:#45b4e8;height:2px"></i>Under 100 kV or untagged</span>
-  <span><i style="background:repeating-linear-gradient(90deg,#d2f25a 0 7px,transparent 7px 11px);height:4px"></i>Estimated house connection</span>
-  <span><i style="background:#ff4a32;height:5px"></i>Line inside an outage</span>
+  <span><i style="background:repeating-linear-gradient(90deg,#d2f25a 0 7px,transparent 7px 11px);height:4px"></i>Estimated local line (zoom in)</span>
+  <span><i style="background:#ff4a32;height:5px"></i>Line in an outage, may be broken</span>
+  <span><i style="background:#ff4a3252;border:2px solid #ff8a78;height:12px"></i>Area without power</span>
   <span><i style="background:#ffb03a;height:3px"></i>Transmission passing through</span>
 </div>
 <div id="toast" role="status" hidden></div>

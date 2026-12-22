@@ -119,3 +119,9 @@ def test_tiles_join_across_edge_and_trace():
     house = _lonlat((tx * 4096 + 3100, ty * 4096 + 1040), 4096)
     t = trace(house["lat"], house["lon"], els)
     assert t["quality"] == "traced" and t["substation"]["name"] == "Sub" and t["line"]["voltage"] == "25000"
+
+
+def test_reported_wire_damage():
+    d = lambda c: feeds.outage("x", 1, None, "point", cause=c)["properties"]["damage"]
+    assert d("Wire down") and d("Tree down across our wires") and d("Broken pole")
+    assert not any(map(d, [None, "Wind storm", "Under investigation", "Tree Contact", "Planned work being done on our equipment"]))

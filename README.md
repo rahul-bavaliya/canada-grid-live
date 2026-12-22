@@ -9,7 +9,7 @@ A 3D map of Canada's power grid with live outages. FastAPI backend, MapLibre GL 
     pip install -r requirements.txt
     uvicorn backend.main:app --reload
 
-Open http://localhost:8000. Tests: `python -m pytest tests` and `node --test tests/suspects.test.mjs`.
+Open http://localhost:8000. Tests: `python -m pytest tests` and `node --test tests/*.mjs`.
 Docker: `docker build -t gridlive . && docker run -p 8000:8000 gridlive`.
 
 ## Deploy on Vercel
@@ -20,7 +20,7 @@ New Project, import this repo, Deploy. `pyproject.toml` tells Vercel where the a
 
 New > Web Service, pick this repo, keep Docker, choose Free. Every push to `main` redeploys.
 
-The server checks each utility about once a minute while someone has the page open. Utilities
+The server checks each utility about every 30 seconds while someone has the page open. Utilities
 publish on their own schedule, often every 5 to 15 minutes.
 
 ## Where the data comes from
@@ -41,6 +41,7 @@ publish on their own schedule, often every 5 to 15 minutes.
 
 - Utilities publish the affected area, not the failed line. Red lines are mapped lines inside an outage.
 - The link from a house to its feeder is not public. The trace is an estimate.
+- Dashed yellow-green lines are sketched from streets and buildings (`web/estimate.js`), only where no real local line is mapped.
 - Not for safety decisions. Treat every downed line as live and call 911.
 
 ## Add a utility
