@@ -6,6 +6,7 @@ from fastapi import FastAPI, HTTPException, Query, Response
 from fastapi.staticfiles import StaticFiles
 
 from .feeds import Store
+from .official import DETAIL_Z, OVERVIEW_Z, fetch_tile, house_connection
 from .tiles import fetch_elements
 from .trace import trace
 
@@ -42,6 +43,22 @@ async def outages(response: Response):
     return await store.snapshot(app.state.http)
 
 
+@app.get("/api/lines/{z}/{x}/{y}")
+async def official_lines(response: Response, z: int, x: int, y: int):
+    if z not in (OVERVIEW_Z, DETAIL_Z) or not (0 <= x < 2 ** z and 0 <= y < 2 ** z):
+        raise HTTPException(404)
+    key = ("lines", z, x, y)
+    if key not in cache:
+        data = await fetch_tile(app.state.http, z, x, y)
+        if data["failed"]:
+            response.headers["Cache-Control"] = "no-store"
+            return data
+        remember(key, data)
+    # Lines change rarely; a day in the CDN keeps load off the utilities.
+    response.headers["Cache-Control"] = "public, max-age=3600, s-maxage=86400"
+    return cache[key]
+
+
 @app.get("/api/trace")
 async def trace_house(response: Response, lat: float = Query(ge=41, le=84), lon: float = Query(ge=-142, le=-52)):
     response.headers["Cache-Control"] = "public, max-age=0, s-maxage=86400"
@@ -49,7 +66,13 @@ async def trace_house(response: Response, lat: float = Query(ge=41, le=84), lon:
     if key in cache:
         return cache[key]
     try:
-        result = trace(lat, lon, await fetch_elements(app.state.http, lat, lon))
+        elements = await fetch_elements(app.state.http, lat, lon)
+        subs = [{"name": e["tags"].get("name"), "operator": e["tags"].get("operator"), "voltage": e["tags"].get("voltage"),
+                 "coordinates": [e["lon"], e["lat"]]} for e in elements if e["tags"].get("power") == "substation"]
+        real = await house_connection(app.state.http, lat, lon, subs)
+        if real:
+            return remember(key, real)
+        result = trace(lat, lon, elements)
     except (httpx.HTTPError, ValueError, IndexError):
         raise HTTPException(502, "The power line map is not responding. Try again in a minute.")
     if result["quality"] != "traced" and result["substation"]:

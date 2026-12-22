@@ -7,6 +7,7 @@ const EMPTY = { type: 'FeatureCollection', features: [] };
 const LINE_ZOOM = 9;                 // local lines only exist in tiles from about here
 const LOCAL_ZOOM = 14;               // street-level estimates appear from here
 const DROP_ZOOM = 15;                // and a line to every building from here
+const OFFICIAL_ZOOM = 11.5;          // utility-published lines appear from here
 const POLL_MS = 30000;
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const fc = features => ({ type: 'FeatureCollection', features });
@@ -38,6 +39,7 @@ const map = new maplibregl.Map({
       towers: { type: 'geojson', data: EMPTY }, outages: { type: 'geojson', data: EMPTY },
       marks: { type: 'geojson', data: EMPTY }, suspects: { type: 'geojson', data: EMPTY },
       trace: { type: 'geojson', data: EMPTY }, local: { type: 'geojson', data: EMPTY, tolerance: 0.2 },
+      official: { type: 'geojson', data: EMPTY, tolerance: 0.2, attribution: 'Local lines: SaskPower, Utility Safety Partners' },
     },
     layers: [
       { id: 'bg', type: 'background', paint: { 'background-color': '#142027' } },
@@ -59,6 +61,11 @@ const map = new maplibregl.Map({
         paint: { 'line-color': '#d2f25a', 'line-opacity': 0.8, 'line-width': ['interpolate', ['linear'], ['zoom'], 15, 0.6, 18, 1.6] } },
       { id: 'local-out', type: 'line', source: 'local', filter: ['==', ['get', 'kind'], 'out'], minzoom: LOCAL_ZOOM,
         paint: { 'line-color': '#ff4a32', 'line-width': ['interpolate', ['linear'], ['zoom'], 14, 2.4, 17, 4.5], 'line-dasharray': [3, 1.5] } },
+      { id: 'official-case', type: 'line', source: 'official', filter: ['!=', ['get', 'kind'], 'pole'], layout: { 'line-join': 'round' },
+        paint: { 'line-color': '#04121a', 'line-opacity': 0.65, 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 1.6, 17, ['match', ['get', 'kind'], ['secondary', 'service'], 3.6, 6]] } },
+      { id: 'official', type: 'line', source: 'official', filter: ['!=', ['get', 'kind'], 'pole'], layout: { 'line-join': 'round' },
+        paint: { 'line-color': ['match', ['get', 'kind'], 'transmission', '#9fe0ff', ['secondary', 'service'], '#8ce0c0', '#45b4e8'],
+          'line-width': ['interpolate', ['linear'], ['zoom'], 12, ['match', ['get', 'kind'], 'transmission', 1.6, 0.9], 17, ['match', ['get', 'kind'], ['secondary', 'service'], 1.8, 3.6]] } },
       { id: 'line-case', type: 'line', source: 'power', 'source-layer': 'power_line', layout: { 'line-join': 'round' },
         paint: { 'line-color': '#04121a', 'line-opacity': 0.7,
           'line-width': ['interpolate', ['linear'], ['zoom'], 3, 1.6, 8, 3.2, 14, 5.5] } },
@@ -121,6 +128,7 @@ const num = n => n.toLocaleString('en-CA');
 const people = p => p.customers_text ? `${p.customers_text} customers` : p.customers == null ? 'Customer count not published' : `${num(p.customers)} customer${p.customers === 1 ? '' : 's'}`;
 const lineName = p => [p.name || ({ cable: 'Underground cable', minor_cable: 'Underground cable', minor_line: 'Distribution line' }[p.type] ?? 'Unnamed line'),
   p.voltage ? `${p.voltage} kV` : 'voltage not mapped'].join(', ');
+const officialName = p => `${p.owner} ${{ transmission: 'transmission line', primary: 'distribution line', secondary: 'low-voltage line', service: 'service wire to a building' }[p.kind]}`;
 function anchor(g) {
   if (!g) return null;
   if (g.type === 'Point') return g.coordinates;
@@ -219,7 +227,7 @@ function refreshLocal() {
   if (!map.getSource('suspects')) return;
   const z = map.getZoom(), marks = [], near = z >= LINE_ZOOM;
   if (near) {
-    const lines = map.querySourceFeatures('power', { sourceLayer: 'power_line' });
+    const lines = [...map.querySourceFeatures('power', { sourceLayer: 'power_line' }), ...officialLines.map(f => ({ ...f, id: f.properties.id, properties: { ...f.properties, name: officialName(f.properties), type: 'line' } }))];
     const b = map.getBounds();
     for (const o of outages) {
       if (!o.geometry || (!b.contains(anchor(o.geometry)) && o !== selected)) continue;
@@ -239,6 +247,10 @@ function refreshLocal() {
     towers.push({ type: 'Feature', properties: { h: big ? 32 : 11 },
       geometry: { type: 'Polygon', coordinates: [[[x - dx, y - dy], [x + dx, y - dy], [x + dx, y + dy], [x - dx, y + dy], [x - dx, y - dy]]] } });
   }
+  if (z >= 15) for (const f of officialPoles) {
+    const [x, y] = f.geometry.coordinates, dx = 0.25 / (111320 * Math.cos(y * Math.PI / 180)), dy = 0.25 / 110540;
+    towers.push({ type: 'Feature', properties: { h: 11 }, geometry: { type: 'Polygon', coordinates: [[[x - dx, y - dy], [x + dx, y - dy], [x + dx, y + dy], [x - dx, y + dy], [x - dx, y - dy]]] } });
+  }
   // Only push changed data: setData triggers another idle event.
   const key = JSON.stringify([marks, towers.length, towers[0]?.geometry]);
   if (key === lastKey) return;
@@ -246,11 +258,52 @@ function refreshLocal() {
   map.getSource('suspects').setData(fc(marks)); map.getSource('towers').setData(fc(towers));
 }
 
+/* ---------- utility-published local lines ---------- */
+const lineTiles = new Map();         // "z/x/y" -> tile, or null while loading
+let officialKey = '', officialLines = [], officialPoles = [];
+const PROVINCES = [[-110.01, 49, -101.36, 60], [-120, 49, -109.99, 60]];   // Saskatchewan, Alberta (rough boxes)
+const centreTile = z => { const c = map.getCenter(), n = 2 ** z, r = c.lat * Math.PI / 180; return [(c.lng + 180) / 360 * n, (1 - Math.asinh(Math.tan(r)) / Math.PI) / 2 * n]; };
+function officialCovers() {
+  const [x, y] = centreTile(14).map(Math.floor), t = lineTiles.get(`14/${x}/${y}`) || lineTiles.get(`12/${x >> 2}/${y >> 2}`);
+  return Boolean(t && t.features.length);
+}
+function refreshOfficial() {
+  if (!map.getSource('official')) return;
+  const zoom = map.getZoom(), keys = [];
+  if (zoom >= OFFICIAL_ZOOM) {
+    const z = zoom >= 14 ? 14 : 12, n = 2 ** z, b = map.getBounds(), [cx, cy] = centreTile(z);
+    const tx = lng => (lng + 180) / 360 * n, ty = lat => (1 - Math.asinh(Math.tan(lat * Math.PI / 180)) / Math.PI) / 2 * n;
+    for (let x = Math.floor(tx(b.getWest())); x <= tx(b.getEast()); x++) for (let y = Math.floor(ty(b.getNorth())); y <= ty(b.getSouth()); y++) {
+      const w = x / n * 360 - 180, e = (x + 1) / n * 360 - 180;
+      const lat = t => Math.atan(Math.sinh(Math.PI * (1 - 2 * t / n))) * 180 / Math.PI;
+      if (PROVINCES.some(p => w < p[2] && e > p[0] && lat(y + 1) < p[3] && lat(y) > p[1])) keys.push([Math.hypot(x + 0.5 - cx, y + 0.5 - cy), `${z}/${x}/${y}`]);
+    }
+    keys.sort((a, c) => a[0] - c[0]).splice(16);    // nearest tiles first; a tilted view can see very far
+  }
+  for (const [, k] of keys) if (!lineTiles.has(k)) {
+    lineTiles.set(k, null);
+    api(`/api/lines/${k}`).then(t => {
+      lineTiles.set(k, t);
+      if (t.failed.length) setTimeout(() => lineTiles.delete(k), 30000);
+    }, () => setTimeout(() => lineTiles.delete(k), 30000)).then(soon);
+  }
+  if (lineTiles.size > 200) for (const k of [...lineTiles.keys()].slice(0, 80)) if (!keys.some(q => q[1] === k)) lineTiles.delete(k);
+  const ready = keys.map(k => k[1]).filter(k => lineTiles.get(k)), sig = ready.sort().join();
+  $('linestatus').hidden = zoom < OFFICIAL_ZOOM || !keys.length;
+  $('linestatus').textContent = keys.some(([, k]) => !lineTiles.get(k)) ? 'Loading utility line data…' : 'Showing utility-published overhead lines.';
+  if (sig === officialKey) return;
+  officialKey = sig;
+  const all = new Map(ready.flatMap(k => lineTiles.get(k).features).map(f => [f.properties.id, f]));
+  officialLines = [...all.values()].filter(f => f.properties.kind !== 'pole');
+  officialPoles = [...all.values()].filter(f => f.properties.kind === 'pole');
+  map.getSource('official').setData(fc(officialLines));
+}
+
 /* ---------- estimated neighbourhood lines ---------- */
-let showLocal = true, localKey = '';
+let showLocal = false, localKey = '';
 function refreshEstimate() {
   if (!map.getSource('local')) return;
-  const z = map.getZoom(), on = showLocal && z >= LOCAL_ZOOM;
+  const z = map.getZoom(), on = showLocal && z >= LOCAL_ZOOM && !officialCovers();
   let features = [];
   if (on) {
     const b = map.getBounds(), c = map.getCenter();
@@ -288,22 +341,26 @@ async function traceHouse(lng, lat) {
   const g = (kind, coordinates) => ({ type: 'Feature', properties: { kind }, geometry: { type: 'LineString', coordinates } });
   const dot = coordinates => ({ type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates } });
   const parts = [dot([lng, lat])];
-  if (t.drop) parts.push(g('drop', t.drop));
+  if (t.drop) parts.push(g(t.drop_real ? 'route' : 'drop', t.drop));
+  const homeParts = [...parts];
+  for (const c of t.feeder || []) parts.push(g('route', c));
   if (t.route) parts.push(g(t.quality === 'street' ? 'guess' : 'route', t.route));
   if (t.substation) parts.push(dot(t.substation.coordinates));
   map.getSource('trace').setData(fc(parts));
   const text = { street: 'Estimate only. No local line to this house is in the public map data, so the dashed path follows streets and lanes to the nearest mapped substation. The real cables may run elsewhere or come from another substation.',
+    official: `${t.drop_real ? 'This is the published service wire to the building.' : 'No service wire is published for this building, so the dashed line points to the nearest published line.'} ${t.feeder ? 'The feeder that supplies it is highlighted; zoom out to see all of it.' : ''} Underground sections are not published.`,
+    underground: 'No overhead line is published within 250 m. This building is probably supplied underground, and utilities do not publish those cables.',
     traced: 'Estimated from mapped lines. The utility’s real switching may differ.',
     line_only: 'The nearest line is mapped, but not all the way to a substation. The nearest substation is shown.',
     unmapped: 'No local line is mapped near this house. The nearest substation is shown.' }[t.quality];
   const km = m => m == null ? null : m < 1000 ? `${m} m` : `${(m / 1000).toFixed(1)} km`;
   const kvText = v => v ? v.split(';').map(x => `${x / 1000} kV`).join(' / ') : null;
   showDetail(el('h2', { textContent: 'House trace' }), el('p', { className: 'quiet', textContent: text }),
-    facts([['House to line', km(t.drop_m)], ['Local line', t.line && ([t.line.name, kvText(t.line.voltage)].filter(Boolean).join(', ') || 'Unnamed')],
-      ['Route length', km(t.route_m)], ['Substation', t.substation ? t.substation.name || 'Unnamed' : 'None mapped nearby'],
+    facts([['House to line', km(t.drop_m)], ['Utility', t.line?.operator], ['Local line', t.line && ([t.line.name, kvText(t.line.voltage)].filter(Boolean).join(', ') || 'Unnamed')],
+      ['Route length', km(t.route_m)], ['Substation', t.substation ? t.substation.name || 'Unnamed' : t.quality === 'official' || t.quality === 'underground' ? null : 'None mapped nearby'],
       ['Substation voltage', t.substation && kvText(t.substation.voltage)]]));
-  if (parts.length > 1) { const box = new maplibregl.LngLatBounds(); for (const f of parts) for (const c of f.geometry.type === 'Point' ? [f.geometry.coordinates] : f.geometry.coordinates) box.extend(c);
-    const wide = innerWidth > 760; map.fitBounds(box, { padding: wide ? { top: 80, bottom: 80, left: 400, right: 80 } : { top: 70, bottom: innerHeight * 0.55, left: 30, right: 30 }, pitch: 45, maxZoom: 16, duration: calm ? 0 : 1600 }); }
+  if (parts.length > 1) { const box = new maplibregl.LngLatBounds(); for (const f of t.feeder ? homeParts : parts) for (const c of f.geometry.type === 'Point' ? [f.geometry.coordinates] : f.geometry.coordinates) box.extend(c);
+    const wide = innerWidth > 760; map.fitBounds(box, { padding: wide ? { top: 80, bottom: 80, left: 400, right: 80 } : { top: 70, bottom: innerHeight * 0.55, left: 30, right: 30 }, pitch: 45, maxZoom: t.feeder ? 17.5 : 16, duration: calm ? 0 : 1600 }); }
 }
 
 /* ---------- interaction ---------- */
@@ -313,6 +370,10 @@ map.on('click', e => {
   const hit = map.queryRenderedFeatures(near, { layers: ['mark', 'outage-area'] })[0];
   if (hit) { const o = outages.find(x => x.properties.id === hit.properties.id); if (o) return pick(o, map.getZoom() < LINE_ZOOM); }
   const line = map.queryRenderedFeatures(near, { layers: ['line', 'substation-dot', 'substation'] })[0];
+  const real = !line && map.queryRenderedFeatures(near, { layers: ['official'] })[0];
+  if (real) { const p = real.properties; selected = null;
+    return showDetail(el('h2', { textContent: officialName(p) }), facts([['Voltage', p.voltage && `${p.voltage} kV`], ['Feeder', p.feeder]]),
+      el('p', { className: 'quiet', textContent: 'Published by the utility on its overhead line safety map. Underground cables are not included. Never use this for digging or safety clearances.' })); }
   if (!line && map.queryRenderedFeatures(near, { layers: ['local', 'local-drop'] }).length) { selected = null;
     showDetail(el('h2', { textContent: 'Estimated local line' }), el('p', { className: 'quiet', textContent: 'No real local line is mapped here. This one is a guess: along the back lane if there is one, otherwise along the street. The real wires may run elsewhere. Never use it for digging or safety.' }),
     el('p', {}, el('a', { href: `https://www.openstreetmap.org/edit#map=19/${e.lngLat.lat.toFixed(5)}/${e.lngLat.lng.toFixed(5)}`, target: '_blank', rel: 'noopener', textContent: 'Know the real line? Add it on OpenStreetMap' }))); }
@@ -348,7 +409,7 @@ map.on('load', () => {
 });
 // Recompute as tiles arrive, not only on idle: one slow source can delay idle.
 let pending;
-const soon = () => { pending ??= setTimeout(() => { pending = null; refreshLocal(); refreshEstimate(); }, 350); };
+const soon = () => { pending ??= setTimeout(() => { pending = null; refreshOfficial(); refreshLocal(); refreshEstimate(); }, 350); };
 // Outages load as soon as the style is ready, without waiting for imagery.
 map.once('style.load', () => {
   loadOutages();

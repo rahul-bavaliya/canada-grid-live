@@ -28,6 +28,8 @@ publish on their own schedule, often every 5 to 15 minutes.
 | Layer | Source | Notes |
 |---|---|---|
 | Lines, towers, substations | OpenStreetMap via OpenInfraMap tiles | Best-effort service; host your own tiles before launch |
+| Local lines, Saskatchewan | SaskPower Look Up and Live map | Overhead primary, secondary, service wires, poles |
+| Local lines, Alberta | Utility Safety Partners Look Up and Live map | Overhead lines of participating utilities |
 | BC Hydro | JSON behind its outage map | Outage polygons |
 | SaskPower | JSON behind its outage page | Region name only |
 | Manitoba Hydro | Public ArcGIS layer | Outage polygons |
@@ -51,5 +53,6 @@ In `backend/feeds.py`, write a `parse_x` function returning `outage(...)` featur
 ## Before going public
 
 1. Check that `USER_AGENT` in `backend/main.py` still points to a page where people can reach you.
-2. Ask each utility for permission; only Hydro-Québec's feed is published as open data.
+2. Ask SaskPower and Utility Safety Partners about reusing their line data; their maps state no reuse licence.
+   Ask each utility about its outage feed; only Hydro-Québec's feed is published as open data.
 3. Host your own line tiles from an OpenStreetMap extract of Canada.
