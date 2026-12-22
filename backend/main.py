@@ -1,4 +1,5 @@
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 
 import httpx
@@ -46,7 +47,12 @@ async def outages(response: Response):
 
 @app.get("/api/status")
 async def status():
-    return (await store.snapshot(app.state.http))["feeds"]
+    """Every feed, with how many of its outages carry a start and a restore time."""
+    snap = await store.snapshot(app.state.http)
+    has = lambda f, k: sum(1 for x in snap["features"] if x["properties"]["feed"] == f["id"] and x["properties"][k])
+    latest = lambda f: max((datetime.fromisoformat(x["properties"]["start"]).astimezone(timezone.utc).isoformat() for x in snap["features"]
+                            if x["properties"]["feed"] == f["id"] and x["properties"]["start"]), default=None)
+    return [f | {"with_start": has(f, "start"), "with_etr": has(f, "etr"), "latest_start": latest(f)} for f in snap["feeds"]]
 
 
 @app.get("/api/coverage")

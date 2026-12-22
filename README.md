@@ -23,6 +23,12 @@ New > Web Service, pick this repo, keep Docker, choose Free. Every push to `main
 The server checks each utility about every 30 seconds while someone has the page open. Utilities
 publish on their own schedule, often every 5 to 15 minutes.
 
+## Alerts
+
+New outages are listed under New alerts with the time they arrived. Notifications are optional, can be limited to one
+map area, and work only while the page is open. Alerts for a closed page would need a push server and a database.
+Times show in the visitor's own time zone.
+
 ## Where the data comes from
 
 | Layer | Source | Notes |

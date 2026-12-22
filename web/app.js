@@ -1,5 +1,6 @@
 import { findSuspects } from './suspects.js';
 import { estimateLocal, insideOutages } from './estimate.js';
+import { findNew, inBox, makeState, span } from './alerts.js';
 
 const $ = id => document.getElementById(id);
 const HOME = [[-135, 25], [-55, 62]];
@@ -105,6 +106,9 @@ const map = new maplibregl.Map({
           'circle-stroke-color': ['match', ['get', 'precision'], 'region', '#ffb03a', '#ffffff'], 'circle-stroke-width': 1.3,
           'circle-radius': ['match', ['get', 'precision'], 'region', 14,
             ['interpolate', ['linear'], ['sqrt', ['coalesce', ['get', 'customers'], 1]], 1, 4, 30, 10, 120, 24]] } },
+      { id: 'mark-time', type: 'symbol', source: 'marks', minzoom: 9, filter: ['!=', ['get', 'since'], ''],
+        layout: { 'text-field': ['get', 'since'], 'text-font': font, 'text-size': 12, 'text-anchor': 'top', 'text-offset': [0, 1.3], 'text-optional': true },
+        paint: { 'text-color': '#ffffff', 'text-halo-color': '#0f1c22', 'text-halo-width': 1.6 } },
       { id: 'damage', type: 'symbol', source: 'marks', filter: ['==', ['get', 'damage'], true],
         layout: { 'text-field': '!  Wire damage', 'text-font': ['Noto Sans Bold'], 'text-size': 13, 'text-anchor': 'left', 'text-offset': [0.9, 0], 'text-optional': true },
         paint: { 'text-color': '#ffffff', 'text-halo-color': '#b3200c', 'text-halo-width': 3 } },
@@ -126,6 +130,8 @@ async function api(path) {
 }
 const fly = (center, zoom, pitch = 55) => map.flyTo({ center, zoom, pitch, offset: innerWidth > 760 ? [175, 0] : [0, -innerHeight * 0.22], duration: calm ? 0 : 2600 });
 const when = iso => iso ? new Date(iso).toLocaleString('en-CA', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }) : null;
+// 'Since' and 'back by' for one outage, in the viewer's own time zone.
+const times = p => [p.start ? `Since ${when(p.start)}` : 'Start time not published', p.etr && `${Date.parse(p.etr) < Date.now() ? 'was expected back' : 'expected back'} ${when(p.etr)}`].filter(Boolean).join(', ');
 const num = n => n.toLocaleString('en-CA');
 const people = p => p.customers_text ? `${p.customers_text} customers` : p.customers == null ? 'Customer count not published' : `${num(p.customers)} customer${p.customers === 1 ? '' : 's'}`;
 const lineName = p => [p.name || ({ cable: 'Underground cable', minor_cable: 'Underground cable', minor_line: 'Distribution line' }[p.type] ?? 'Unnamed line'),
@@ -158,15 +164,16 @@ async function loadOutages() {
   loading = true;
   let data;
   try { data = await api('/api/outages'); } catch { $('live').textContent = 'Connection lost. Retrying every 30 seconds.'; $('live').className = 'bad'; return; } finally { loading = false; }
+  const alerted = raiseAlerts(data);
   if (checked && data.checked > checked) {
     const was = new Set(outages.map(o => o.properties.id)), now = new Set(data.features.map(o => o.properties.id));
     const added = [...now].filter(i => !was.has(i)).length, gone = [...was].filter(i => !now.has(i)).length;
-    if (added || gone) toast([added && `${added} new outage${added > 1 ? 's' : ''}`, gone && `${gone} no longer listed`].filter(Boolean).join(', '));
+    if (!alerted && (added || gone)) toast([added && `${added} new outage${added > 1 ? 's' : ''}`, gone && `${gone} no longer listed`].filter(Boolean).join(', '));
   }
   checked = data.checked; tick();
   outages = data.features; feeds = Object.fromEntries(data.feeds.map(f => [f.id, f]));
   map.getSource('outages').setData(fc(outages.filter(o => o.geometry && o.properties.precision !== 'region').map(areaOf)));
-  map.getSource('marks').setData(fc(outages.filter(o => o.geometry).map(o => ({ type: 'Feature', geometry: { type: 'Point', coordinates: anchor(o.geometry) }, properties: o.properties }))));
+  map.getSource('marks').setData(fc(outages.filter(o => o.geometry).map(o => ({ type: 'Feature', geometry: { type: 'Point', coordinates: anchor(o.geometry) }, properties: { ...o.properties, since: o.properties.start ? `Off since ${when(o.properties.start)}` : '' } }))));
 
   const up = data.feeds.filter(f => f.ok).length;
   $('total').textContent = num(outages.reduce((s, o) => s + (o.properties.customers || 0), 0));
@@ -186,14 +193,68 @@ async function loadOutages() {
 function row(o) {
   const p = o.properties;
   return el('li', {}, el('button', { onclick: () => pick(o, true) }, el('b', { textContent: p.customers == null ? '–' : num(p.customers) }),
-      el('span', {}, p.area || feeds[p.feed].province, el('small', { textContent: [p.utility || feeds[p.feed].name, p.cause].filter(Boolean).join(', ') }))));
+      el('span', {}, p.area || feeds[p.feed].province, el('small', { textContent: [p.utility || feeds[p.feed].name, p.cause].filter(Boolean).join(', ') }), el('small', { className: 'time', textContent: times(p) }))));
 }
+
+/* ---------- alerts for new outages ---------- */
+const saved = (k, v) => { try { if (v === undefined) return JSON.parse(localStorage.getItem(k)); localStorage.setItem(k, JSON.stringify(v)); } catch { return null; } };
+const seen = makeState();
+let alertLog = [], unread = 0, notify = !!saved('notify'), watch = saved('watch');
+const canNotify = 'Notification' in window && 'serviceWorker' in navigator;
+const alertsOn = () => canNotify && notify && Notification.permission === 'granted';
+
+function raiseAlerts(data) {
+  const fresh = findNew(seen, data.features, data.feeds).filter(o => inBox(o, watch));
+  if (!fresh.length) return false;
+  feeds = Object.fromEntries(data.feeds.map(f => [f.id, f]));
+  fresh.sort((a, b) => (b.properties.customers || 0) - (a.properties.customers || 0));
+  alertLog = [...fresh.map(o => ({ o, at: Date.now() })), ...alertLog].slice(0, 50);
+  unread += fresh.length;
+  drawAlerts();
+  const place = p => p.area || feeds[p.feed].province, first = fresh[0].properties;
+  const title = fresh.length === 1 ? `New outage: ${place(first)}` : `${fresh.length} new outages`;
+  toast(fresh.length === 1 ? `${title}, ${people(first)}` : `${title}, largest: ${place(first)}`);
+  if (alertsOn()) {
+    const body = fresh.slice(0, 3).map(({ properties: p }) => `${p.utility || feeds[p.feed].name}, ${place(p)}: ${people(p)}. ${times(p)}`).join('\n');
+    navigator.serviceWorker.ready.then(r => r.showNotification(title, { body, tag: first.id, data: { id: first.id } })).catch(() => {});
+  }
+  return true;
+}
+
+function drawAlerts() {
+  $('alertcount').hidden = !unread; $('alertcount').textContent = num(unread);
+  document.title = (unread ? `(${unread}) ` : '') + 'Grid Live: Canada and US';
+  $('alertlist').replaceChildren(...alertLog.map(({ o, at }) => { const li = row(o); li.querySelector('span').append(el('small', { className: 'time', textContent: `Alert received ${when(at)}` })); return li; }));
+  $('noalerts').hidden = !!alertLog.length;
+  $('clearalerts').hidden = !alertLog.length;
+  $('notify').setAttribute('aria-pressed', alertsOn());
+  $('notify').textContent = alertsOn() ? 'Notifications are on' : 'Turn on notifications';
+  $('watch').textContent = watch ? 'Change to the area on screen' : 'Only watch the area on screen';
+  $('unwatch').hidden = !watch;
+  $('alertscope').textContent = (watch ? 'Watching the area you chose.' : 'Watching everywhere in Canada and the US.') + ' Keep this page open to get alerts.';
+}
+$('notify').onclick = async () => {
+  if (!canNotify) return toast('This browser has no notifications. On iPhone, add this page to your Home Screen first.');
+  if (alertsOn()) notify = false;
+  else if (await Notification.requestPermission() !== 'granted') return toast('Notifications are blocked. Allow them for this site in your browser settings.');
+  else { notify = true; await navigator.serviceWorker.register('/sw.js'); }
+  saved('notify', notify); drawAlerts();
+};
+$('watch').onclick = () => { const b = map.getBounds(); watch = [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()]; saved('watch', watch); drawAlerts(); toast('Alerts now cover only the area on screen.'); };
+$('unwatch').onclick = () => { watch = null; saved('watch', null); drawAlerts(); };
+$('clearalerts').onclick = () => { alertLog = []; unread = 0; drawAlerts(); };
+$('alerts').addEventListener('click', () => { if (unread) { unread = 0; drawAlerts(); } });
+if (canNotify) {
+  if (alertsOn()) navigator.serviceWorker.register('/sw.js').catch(() => {});
+  navigator.serviceWorker.addEventListener('message', e => { const o = outages.find(x => x.properties.id === e.data?.outage); if (o) pick(o, true); });
+}
+drawAlerts();
 
 function tick() {
   if (!checked) return;
   const s = Math.max(0, Math.round(Date.now() / 1000 - checked));
   $('live').className = s > 150 ? 'bad' : 'ok';
-  $('live').textContent = s > 150 ? `Last update ${Math.round(s / 60)} min ago` : `Live, checked ${s} s ago`;
+  $('live').textContent = s > 150 ? `Last update ${Math.round(s / 60)} min ago` : `Live, checked ${s} s ago (${new Date(checked * 1000).toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit', second: '2-digit' })})`;
 }
 
 function pick(o, move) {
@@ -219,7 +280,10 @@ function renderOutage(sus) {
   showDetail(el('h2', { textContent: p.area || `${f.province} outage` }), el('p', { textContent: people(p) + (p.planned ? ', planned work' : '') }),
     ...(p.damage ? [el('p', { className: 'warn', textContent: 'Wire damage reported. Stay at least 10 metres away and call 911 if you see a line down.' })] : []),
     ...(p.precision === 'point' ? [el('p', { className: 'quiet', textContent: 'The circle is approximate. The utility did not publish the exact area.' })] : []),
-    facts([['Utility', f.name], ['Cause', p.cause], ['Status', p.status], ['Off since', when(p.start)], ['Expected back', when(p.etr)]]),
+    facts([['Utility', f.name], ['Cause', p.cause], ['Status', p.status], ['Off since', when(p.start) || 'Not published'],
+      ['Off for', p.start && Date.parse(p.start) < Date.now() && span(Date.now() - Date.parse(p.start))],
+      [p.etr && Date.parse(p.etr) < Date.now() ? 'Was expected back' : 'Expected back', when(p.etr) || 'Not published'],
+      ['Data checked', when((f.updated || checked) * 1000)]]),
     el('h2', { textContent: 'Possible broken lines' }), el('p', { className: 'quiet', textContent: note }), el('ul', {}, ...items));
 }
 
@@ -418,7 +482,7 @@ const soon = () => { pending ??= setTimeout(() => { pending = null; refreshOffic
 // Outages load as soon as the style is ready, without waiting for imagery.
 map.once('style.load', () => {
   loadOutages();
-  setInterval(() => { if (!document.hidden) loadOutages(); }, POLL_MS);
+  setInterval(() => { if (!document.hidden || alertsOn()) loadOutages(); }, POLL_MS);
   setInterval(tick, 1000);
 });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && checked) loadOutages(); });

@@ -25,8 +25,8 @@ p{margin:6px 0}
 #q{flex:1;min-width:0;background:var(--raise);border:1px solid var(--line);border-radius:4px;padding:7px 10px}
 #q::placeholder{color:var(--quiet)}
 ul,ol{list-style:none;margin:0;padding:0}
-#results button,#list button,#damagelist button{display:block;width:100%;text-align:left;background:none;border:0;border-top:1px solid var(--line);border-radius:0;padding:8px 2px;font-weight:400}
-#results button:hover,#list button:hover,#damagelist button:hover{background:var(--raise)}
+#results button,#list button,#damagelist button,#alertlist button{display:block;width:100%;text-align:left;background:none;border:0;border-top:1px solid var(--line);border-radius:0;padding:8px 2px;font-weight:400}
+#results button:hover,#list button:hover,#damagelist button:hover,#alertlist button:hover{background:var(--raise)}
 .wide{width:100%;margin-top:10px}
 #trace[aria-pressed=true]{background:var(--trace);border-color:var(--trace)}
 #summary{margin-top:16px}
@@ -35,9 +35,9 @@ ul,ol{list-style:none;margin:0;padding:0}
 .warn{background:#b3200c;color:#fff;padding:8px 10px;border-radius:4px}
 #feeds li{display:flex;justify-content:space-between;gap:12px;padding:3px 0}
 #feeds .bad{color:#ffb03a}
-#list button,#damagelist button{display:grid;grid-template-columns:64px 1fr;gap:10px}
-#list b,#damagelist b{color:var(--hot);font-weight:600;text-align:right;font-variant-numeric:tabular-nums}
-#list small,#damagelist small{display:block;color:var(--quiet);font-size:14px}
+#list button,#damagelist button,#alertlist button{display:grid;grid-template-columns:64px 1fr;gap:10px}
+#list b,#damagelist b,#alertlist b{color:var(--hot);font-weight:600;text-align:right;font-variant-numeric:tabular-nums}
+#list small,#damagelist small,#alertlist small{display:block;color:var(--quiet);font-size:14px}
 #detail{background:var(--raise);border-radius:4px;padding:12px;margin-top:12px}
 #detail h2{margin:0 0 6px;padding-right:60px}
 #detail .close{float:right;padding:2px 8px;font-size:14px}
@@ -54,3 +54,8 @@ dt{color:var(--quiet)}dd{margin:0;overflow-wrap:anywhere}
   #legend{display:none}
   #views{left:12px;right:52px}#views button{padding:6px 9px}
 }
+
+#alerts .row{flex-wrap:wrap}#alerts .row button{flex:1 1 auto}
+#alertcount{background:#b3200c;color:#fff;border-radius:9px;padding:0 7px;font-size:14px}
+#alertlist{max-height:300px;overflow-y:auto}
+#list .time,#damagelist .time,#alertlist .time{color:var(--ink)}
